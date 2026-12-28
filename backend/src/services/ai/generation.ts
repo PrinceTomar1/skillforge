@@ -3,6 +3,8 @@ import { prisma } from "../../lib/prisma";
 import { ApiError } from "../../utils/errors";
 import { getLLMProvider, isRateLimitError } from "./llmProvider";
 import { logActivity } from "../activityService";
+import { assertOwnsCourse } from "../courseService";
+import { assertEnrolled } from "../progressService";
 
 const GENERIC_PROVIDER_ERROR_MESSAGE = "The AI provider ran into a temporary error while generating this. Please try again in a moment.";
 const RATE_LIMIT_ERROR_MESSAGE =
@@ -50,7 +52,14 @@ function extractJson(text: string): unknown {
   try {
     return JSON.parse(jsonSlice);
   } catch {
-    throw ApiError.internal("The AI returned a response that could not be parsed as structured data. Please try again.");
+    // Models sometimes add a sentence after the JSON; retry up to the last
+    // closing bracket before giving up.
+    const end = Math.max(jsonSlice.lastIndexOf("}"), jsonSlice.lastIndexOf("]"));
+    try {
+      return JSON.parse(jsonSlice.slice(0, end + 1));
+    } catch {
+      throw ApiError.internal("The AI returned a response that could not be parsed as structured data. Please try again.");
+    }
   }
 }
 
@@ -69,7 +78,7 @@ const practiceQuestionsSchema = z.object({
       z.object({
         prompt: z.string(),
         options: z.array(z.string()).length(4),
-        correctOption: z.number().min(0).max(3),
+        correctOption: z.number().int().min(0).max(3),
         explanation: z.string(),
       }),
     )
@@ -120,6 +129,7 @@ export async function generateStudyResource(params: {
   const llm = getLLMProvider();
   const course = await prisma.course.findUnique({ where: { id: params.courseId } });
   if (!course) throw ApiError.notFound("Course not found");
+  await assertEnrolled(params.userId, params.courseId, "Enroll in this course to generate study resources for it.");
 
   if (!llm.isConfigured) {
     return {
@@ -130,7 +140,10 @@ export async function generateStudyResource(params: {
     };
   }
 
-  const lesson = params.lessonId ? await prisma.lesson.findUnique({ where: { id: params.lessonId } }) : null;
+  const lesson = params.lessonId
+    ? await prisma.lesson.findFirst({ where: { id: params.lessonId, module: { courseId: params.courseId } } })
+    : null;
+  if (params.lessonId && !lesson) throw ApiError.notFound("Lesson not found in this course");
   const focusLabel = lesson ? `${course.title} — ${lesson.title}` : course.title;
   const context = await buildContext(params.courseId, params.lessonId);
 
@@ -205,6 +218,7 @@ export async function listStudyResources(userId: string, courseId?: string) {
  * flag kept for transparency), never faked.
  */
 export async function generateQuizForLesson(params: {
+  instructorId: string;
   lessonId: string;
   count?: number;
 }): Promise<{ aiConfigured: boolean; quizId?: string; message?: string }> {
@@ -214,6 +228,9 @@ export async function generateQuizForLesson(params: {
     include: { module: true },
   });
   if (!lesson) throw ApiError.notFound("Lesson not found");
+  // Regenerating deletes the lesson's previous AI quiz, so only the course
+  // owner may do it.
+  await assertOwnsCourse(params.instructorId, lesson.module.courseId);
 
   if (!llm.isConfigured) {
     return {
@@ -249,7 +266,7 @@ question. Respond with ONLY valid JSON: {"questions": [{"prompt": string, "optio
             z.object({
               prompt: z.string(),
               options: z.array(z.string()).length(4),
-              correctOption: z.number().min(0).max(3),
+              correctOption: z.number().int().min(0).max(3),
               explanation: z.string(),
               topic: z.string().optional(),
             }),

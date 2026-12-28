@@ -12,7 +12,7 @@ router.use(authenticate);
 router.get(
   "/:id",
   asyncHandler(async (req, res) => {
-    const quiz = await quizService.getQuizForAttempt(req.params.id);
+    const quiz = await quizService.getQuizForAttempt(req.user!, req.params.id);
     res.json({ quiz });
   }),
 );
@@ -74,7 +74,8 @@ router.get(
 const quizSchema = z.object({
   title: z.string().min(2).max(160),
   description: z.string().max(1000).optional(),
-  timeLimitSeconds: z.number().int().min(0).optional(),
+  // null clears the limit — the editor sends it for "0 = no time limit".
+  timeLimitSeconds: z.number().int().min(0).nullable().optional(),
   passingScore: z.number().int().min(0).max(100).optional(),
 });
 
@@ -93,7 +94,7 @@ router.post(
   requireRole("INSTRUCTOR"),
   validate({ body: z.object({ count: z.number().int().min(1).max(10).optional() }) }),
   asyncHandler(async (req, res) => {
-    const result = await generateQuizForLesson({ lessonId: req.params.lessonId, count: req.body.count });
+    const result = await generateQuizForLesson({ instructorId: req.user!.userId, lessonId: req.params.lessonId, count: req.body.count });
     res.json(result);
   }),
 );

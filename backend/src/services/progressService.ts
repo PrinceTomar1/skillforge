@@ -2,6 +2,12 @@ import { prisma } from "../lib/prisma";
 import { ApiError } from "../utils/errors";
 import { logActivity } from "./activityService";
 
+export async function assertEnrolled(userId: string, courseId: string, message = "Enroll in this course first.") {
+  const enrollment = await prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
+  if (!enrollment) throw ApiError.forbidden(message);
+  return enrollment;
+}
+
 export async function computeCourseProgress(userId: string, courseId: string) {
   const totalLessons = await prisma.lesson.count({ where: { module: { courseId } } });
   const completedLessons = await prisma.lessonProgress.count({

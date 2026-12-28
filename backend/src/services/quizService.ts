@@ -2,13 +2,17 @@ import { prisma } from "../lib/prisma";
 import { ApiError } from "../utils/errors";
 import { logActivity } from "./activityService";
 import { assertOwnsCourse } from "./courseService";
+import { assertEnrolled } from "./progressService";
 
-export async function getQuizForAttempt(quizId: string) {
+export async function getQuizForAttempt(user: { userId: string; role: "STUDENT" | "INSTRUCTOR" }, quizId: string) {
   const quiz = await prisma.quiz.findUnique({
     where: { id: quizId },
-    include: { questions: { orderBy: { order: "asc" } }, lesson: { select: { title: true, moduleId: true } } },
+    include: { questions: { orderBy: { order: "asc" } }, lesson: { select: { title: true, moduleId: true, module: { select: { courseId: true } } } } },
   });
   if (!quiz) throw ApiError.notFound("Quiz not found");
+  if (user.role === "STUDENT") {
+    await assertEnrolled(user.userId, quiz.lesson.module.courseId, "Enroll in this course to take its quizzes.");
+  }
 
   // Hide correct answers/explanations from students until they submit.
   return {
@@ -24,8 +28,9 @@ export async function getQuizForAttempt(quizId: string) {
 }
 
 export async function startAttempt(userId: string, quizId: string) {
-  const quiz = await prisma.quiz.findUnique({ where: { id: quizId }, include: { questions: true } });
+  const quiz = await prisma.quiz.findUnique({ where: { id: quizId }, include: { questions: true, lesson: { include: { module: true } } } });
   if (!quiz) throw ApiError.notFound("Quiz not found");
+  await assertEnrolled(userId, quiz.lesson.module.courseId, "Enroll in this course to take its quizzes.");
 
   return prisma.quizAttempt.create({
     data: { quizId, userId, totalQuestions: quiz.questions.length },
@@ -45,7 +50,17 @@ export async function submitAttempt(params: {
   const questionMap = new Map(attempt.quiz.questions.map((q) => [q.id, q]));
   let correctCount = 0;
 
-  const answerRows = params.answers.map((a) => {
+  // Only score answers to this quiz's own questions, at most once each —
+  // otherwise an unknown id fails the insert with a 500 and a repeated
+  // correct answer would push the score past 100%.
+  const seen = new Set<string>();
+  const validAnswers = params.answers.filter((a) => {
+    if (!questionMap.has(a.questionId) || seen.has(a.questionId)) return false;
+    seen.add(a.questionId);
+    return true;
+  });
+
+  const answerRows = validAnswers.map((a) => {
     const question = questionMap.get(a.questionId);
     const isCorrect = !!question && question.correctOption === a.selectedOption;
     if (isCorrect) correctCount += 1;
@@ -119,7 +134,7 @@ export async function getAttemptHistory(userId: string, quizId: string) {
 // --- Instructor authoring ---
 
 export async function createQuiz(instructorId: string, lessonId: string, data: {
-  title: string; description?: string; timeLimitSeconds?: number; passingScore?: number;
+  title: string; description?: string; timeLimitSeconds?: number | null; passingScore?: number;
 }) {
   const lesson = await prisma.lesson.findUniqueOrThrow({ where: { id: lessonId }, include: { module: true } });
   await assertOwnsCourse(instructorId, lesson.module.courseId);
@@ -127,7 +142,7 @@ export async function createQuiz(instructorId: string, lessonId: string, data: {
 }
 
 export async function updateQuiz(instructorId: string, quizId: string, data: Partial<{
-  title: string; description: string; timeLimitSeconds: number; passingScore: number;
+  title: string; description: string; timeLimitSeconds: number | null; passingScore: number;
 }>) {
   const quiz = await prisma.quiz.findUniqueOrThrow({ where: { id: quizId }, include: { lesson: { include: { module: true } } } });
   await assertOwnsCourse(instructorId, quiz.lesson.module.courseId);

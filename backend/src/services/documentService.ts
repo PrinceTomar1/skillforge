@@ -4,12 +4,24 @@ import { assertOwnsCourse } from "./courseService";
 import { ingestUploadedDocument } from "./ai/ingestion";
 
 async function extractText(file: Express.Multer.File): Promise<string> {
-  if (file.mimetype === "application/pdf") {
+  // Browsers sometimes report PDFs as application/octet-stream, so trust the
+  // extension too — otherwise the binary would be stored as garbage text.
+  const isPdf = file.mimetype === "application/pdf" || /\.pdf$/i.test(file.originalname);
+  let text: string;
+  if (isPdf) {
     const pdfParse = (await import("pdf-parse")).default;
-    const result = await pdfParse(file.buffer);
-    return result.text;
+    try {
+      text = (await pdfParse(file.buffer)).text;
+    } catch (err) {
+      // A corrupt or encrypted PDF is a problem with the upload, not a server fault.
+      console.error("PDF text extraction failed:", err);
+      throw ApiError.badRequest("Couldn't read this PDF. It may be corrupted, encrypted, or scanned images without text.");
+    }
+  } else {
+    text = file.buffer.toString("utf-8");
   }
-  return file.buffer.toString("utf-8");
+  // Postgres text columns reject NUL bytes, which some PDFs contain.
+  return text.split("\u0000").join("");
 }
 
 export async function uploadCourseDocument(params: {
@@ -19,6 +31,10 @@ export async function uploadCourseDocument(params: {
   file: Express.Multer.File;
 }) {
   await assertOwnsCourse(params.instructorId, params.courseId);
+  if (params.lessonId) {
+    const lesson = await prisma.lesson.findFirst({ where: { id: params.lessonId, module: { courseId: params.courseId } } });
+    if (!lesson) throw ApiError.badRequest("That lesson isn't part of this course.");
+  }
 
   const allowed = ["application/pdf", "text/plain", "text/markdown"];
   if (!allowed.includes(params.file.mimetype) && !params.file.originalname.match(/\.(pdf|txt|md)$/i)) {
@@ -40,7 +56,8 @@ export async function uploadCourseDocument(params: {
   return prisma.document.findUniqueOrThrow({ where: { id: documentId } });
 }
 
-export async function listCourseDocuments(courseId: string) {
+export async function listCourseDocuments(instructorId: string, courseId: string) {
+  await assertOwnsCourse(instructorId, courseId);
   return prisma.document.findMany({
     where: { courseId },
     orderBy: { createdAt: "desc" },

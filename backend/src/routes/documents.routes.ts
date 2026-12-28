@@ -16,8 +16,9 @@ const upload = multer({
 
 router.get(
   "/course/:courseId",
+  requireRole("INSTRUCTOR"),
   asyncHandler(async (req, res) => {
-    const documents = await documentService.listCourseDocuments(req.params.courseId);
+    const documents = await documentService.listCourseDocuments(req.user!.userId, req.params.courseId);
     res.json({ documents });
   }),
 );

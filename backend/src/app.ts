@@ -20,6 +20,7 @@ import analyticsRoutes from "./routes/analytics.routes";
 
 export function createApp() {
   const app = express();
+  if (env.trustProxy > 0) app.set("trust proxy", env.trustProxy);
 
   app.use(helmet());
   app.use(cors({ origin: env.corsOrigin, credentials: true }));

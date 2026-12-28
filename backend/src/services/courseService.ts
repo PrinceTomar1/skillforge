@@ -3,12 +3,14 @@ import { ApiError } from "../utils/errors";
 import { slugify } from "../utils/slugify";
 import { ingestLessonContent } from "./ai/ingestion";
 
+const COURSE_LEVELS = ["BEGINNER", "INTERMEDIATE", "ADVANCED"];
+
 export async function listCourses(params: { search?: string; category?: string; level?: string; publishedOnly?: boolean }) {
   return prisma.course.findMany({
     where: {
       ...(params.publishedOnly ? { isPublished: true } : {}),
       ...(params.category ? { category: params.category } : {}),
-      ...(params.level ? { level: params.level as never } : {}),
+      ...(params.level && COURSE_LEVELS.includes(params.level) ? { level: params.level as never } : {}),
       ...(params.search
         ? {
             OR: [
@@ -149,6 +151,8 @@ export async function deleteModule(instructorId: string, moduleId: string) {
 
 export async function reorderModules(instructorId: string, courseId: string, orderedIds: string[]) {
   await assertOwnsCourse(instructorId, courseId);
+  const owned = await prisma.module.count({ where: { id: { in: orderedIds }, courseId } });
+  if (owned !== new Set(orderedIds).size) throw ApiError.badRequest("Every module id must belong to this course.");
   await prisma.$transaction(orderedIds.map((id, index) => prisma.module.update({ where: { id }, data: { order: index } })));
 }
 
@@ -190,6 +194,8 @@ export async function deleteLesson(instructorId: string, lessonId: string) {
 
 export async function reorderLessons(instructorId: string, moduleId: string, orderedIds: string[]) {
   await assertOwnsModule(instructorId, moduleId);
+  const owned = await prisma.lesson.count({ where: { id: { in: orderedIds }, moduleId } });
+  if (owned !== new Set(orderedIds).size) throw ApiError.badRequest("Every lesson id must belong to this module.");
   await prisma.$transaction(orderedIds.map((id, index) => prisma.lesson.update({ where: { id }, data: { order: index } })));
 }
 

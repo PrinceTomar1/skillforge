@@ -34,6 +34,7 @@ router.get(
 router.get(
   "/:courseId/resume",
   asyncHandler(async (req, res) => {
+    await progressService.assertEnrolled(req.user!.userId, req.params.courseId);
     const lesson = await progressService.findResumeLesson(req.user!.userId, req.params.courseId);
     res.json({ lesson });
   }),

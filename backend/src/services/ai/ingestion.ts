@@ -67,7 +67,12 @@ export async function ingestLessonContent(lessonId: string): Promise<void> {
     include: { module: { include: { course: true } } },
   });
 
-  if (!lesson.content || lesson.content.trim().length === 0) return;
+  if (!lesson.content || lesson.content.trim().length === 0) {
+    // Content was cleared: drop the old ingested copy so the AI Tutor stops
+    // answering from text students can no longer see.
+    await prisma.document.deleteMany({ where: { lessonId, sourceType: "LESSON_CONTENT" } });
+    return;
+  }
 
   const existing = await prisma.document.findFirst({
     where: { lessonId, sourceType: "LESSON_CONTENT" },

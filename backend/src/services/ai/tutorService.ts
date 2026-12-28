@@ -3,6 +3,7 @@ import { ApiError } from "../../utils/errors";
 import { getLLMProvider, isRateLimitError, ChatMessage } from "./llmProvider";
 import { retrieveRelevantChunks, RetrievedChunk } from "./retrieval";
 import { logActivity } from "../activityService";
+import { assertEnrolled } from "../progressService";
 
 const HISTORY_WINDOW = 6;
 
@@ -92,9 +93,11 @@ async function prepareTurn(params: { userId: string; courseId: string; conversat
 
   const course = await prisma.course.findUnique({ where: { id: courseId } });
   if (!course) throw ApiError.notFound("Course not found");
+  // Retrieval returns course material, so it is gated like lesson content.
+  await assertEnrolled(userId, courseId, "Enroll in this course to use the AI Tutor for it.");
 
   const conversation = params.conversationId
-    ? await prisma.aIConversation.findFirst({ where: { id: params.conversationId, userId } })
+    ? await prisma.aIConversation.findFirst({ where: { id: params.conversationId, userId, courseId } })
     : await prisma.aIConversation.create({
         data: { userId, courseId, title: message.slice(0, 60) },
       });

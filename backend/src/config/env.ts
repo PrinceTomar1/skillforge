@@ -33,6 +33,12 @@ export const env = {
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 10),
 
   isProduction: process.env.NODE_ENV === "production",
+
+  // Number of reverse proxies in front of the API (Vercel edge + Render's load
+  // balancer in production). Without this, req.ip is the load balancer's
+  // address and every user shares one rate-limit bucket. Override with
+  // TRUST_PROXY if the deployment topology changes.
+  trustProxy: process.env.TRUST_PROXY !== undefined ? Number(process.env.TRUST_PROXY) : process.env.NODE_ENV === "production" ? 2 : 0,
 };
 
 export const aiIsConfigured =

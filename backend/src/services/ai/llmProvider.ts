@@ -28,6 +28,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
+// How long a Gemini stream may go without producing any data before it is
+// treated as stalled. Kept under the 60s generate() cap so the streaming
+// path gives up first with a clear error.
+export const GEMINI_STREAM_IDLE_TIMEOUT_MS = 45000;
+
 export interface LLMProvider {
   readonly name: string;
   readonly isConfigured: boolean;
@@ -130,17 +135,50 @@ class GeminiProvider implements LLMProvider {
     return withTimeout(this.generateStream(params, () => {}), 60000, "Gemini generate");
   }
 
+  // The streaming call can also stall on Render (seen live: the SSE route
+  // sent only heartbeats for minutes, never a chunk or an error). An idle
+  // watchdog — rather than a hard cap on total time — bounds that without
+  // cutting off a long answer that is still actively streaming: if no data
+  // arrives for GEMINI_STREAM_IDLE_TIMEOUT_MS, the request is aborted and the
+  // caller's existing honest-fallback path takes over.
   async generateStream({ system, messages, maxTokens = 1024 }: GenerateParams, onChunk: (text: string) => void): Promise<string> {
-    const stream = await this.client.models.generateContentStream(this.buildRequest(system, messages, maxTokens));
-    let full = "";
-    for await (const chunk of stream) {
-      const text = chunk.text;
-      if (text) {
-        full += text;
-        onChunk(text);
+    const controller = new AbortController();
+    const request = this.buildRequest(system, messages, maxTokens);
+    const config = { ...request.config, abortSignal: controller.signal };
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let rejectIdle: (err: Error) => void = () => {};
+    const idle = new Promise<never>((_, reject) => {
+      rejectIdle = reject;
+    });
+    const armWatchdog = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        controller.abort();
+        rejectIdle(new Error(`Gemini stream produced no data for ${GEMINI_STREAM_IDLE_TIMEOUT_MS}ms`));
+      }, GEMINI_STREAM_IDLE_TIMEOUT_MS);
+    };
+
+    const run = async () => {
+      armWatchdog();
+      const stream = await this.client.models.generateContentStream({ ...request, config });
+      let full = "";
+      for await (const chunk of stream) {
+        armWatchdog();
+        const text = chunk.text;
+        if (text) {
+          full += text;
+          onChunk(text);
+        }
       }
+      return full;
+    };
+
+    try {
+      return await Promise.race([run(), idle]);
+    } finally {
+      clearTimeout(timer);
     }
-    return full;
   }
 }
 

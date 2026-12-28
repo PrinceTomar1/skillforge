@@ -47,3 +47,38 @@ describe("getLLMProvider provider selection", () => {
     expect(message).toContain("AI_PROVIDER=gemini");
   });
 });
+
+describe("Gemini streaming idle watchdog", () => {
+  it("rejects a stream that stalls without producing data, instead of hanging forever", async () => {
+    vi.useFakeTimers();
+    try {
+      const provider = await freshProvider({ AI_PROVIDER: "gemini", GEMINI_API_KEY: "test-gemini-key" });
+      const { GEMINI_STREAM_IDLE_TIMEOUT_MS } = await import("../../src/services/ai/llmProvider");
+      // Simulate the SDK call that never resolves or rejects.
+      (provider as unknown as { client: { models: { generateContentStream: () => Promise<never> } } }).client.models.generateContentStream =
+        () => new Promise<never>(() => {});
+
+      const pending = provider.generateStream({ system: "", messages: [{ role: "user", content: "hi" }] }, () => {});
+      const assertion = expect(pending).rejects.toThrow(/no data/);
+      await vi.advanceTimersByTimeAsync(GEMINI_STREAM_IDLE_TIMEOUT_MS + 1);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still streams every chunk and returns the full text when the model responds normally", async () => {
+    const provider = await freshProvider({ AI_PROVIDER: "gemini", GEMINI_API_KEY: "test-gemini-key" });
+    async function* fakeStream() {
+      yield { text: "Hello" };
+      yield { text: ", world" };
+    }
+    (provider as unknown as { client: { models: { generateContentStream: () => Promise<AsyncGenerator<{ text: string }>> } } }).client.models.generateContentStream =
+      async () => fakeStream();
+
+    const chunks: string[] = [];
+    const full = await provider.generateStream({ system: "", messages: [{ role: "user", content: "hi" }] }, (t) => chunks.push(t));
+    expect(chunks).toEqual(["Hello", ", world"]);
+    expect(full).toBe("Hello, world");
+  });
+});

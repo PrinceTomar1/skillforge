@@ -160,7 +160,7 @@ function QuizSettingsForm({ quiz, onSave, isLoading }: { quiz: EditableQuiz; onS
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSave({ passingScore, timeLimitSeconds: timeLimitMinutes > 0 ? timeLimitMinutes * 60 : null });
+    onSave({ passingScore, timeLimitSeconds: timeLimitMinutes > 0 ? Math.round(timeLimitMinutes * 60) : null });
   }
 
   return (

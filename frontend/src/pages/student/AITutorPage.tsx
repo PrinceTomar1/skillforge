@@ -49,6 +49,7 @@ export default function AITutorPage() {
       setConversationId(conv.id);
       setMessages(conv.messages ?? []);
     },
+    onError: (err) => toast.error(getErrorMessage(err)),
   });
 
   useEffect(() => {
@@ -79,7 +80,10 @@ export default function AITutorPage() {
       });
 
       if (!res.ok || !res.body) {
-        throw new Error(`Request failed with status ${res.status}`);
+        // Surface the API's own message (rate limit, not enrolled, etc.)
+        // instead of a generic failure.
+        const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(payload?.error ?? `Request failed with status ${res.status}`);
       }
 
       const reader = res.body.getReader();
@@ -112,7 +116,7 @@ export default function AITutorPage() {
         }
       }
     } catch (err) {
-      toast.error(getErrorMessage(err));
+      toast.error(err instanceof Error && err.message ? err.message : getErrorMessage(err));
       setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: "Something went wrong reaching the AI Tutor. Please try again." } : m)));
     } finally {
       setIsStreaming(false);

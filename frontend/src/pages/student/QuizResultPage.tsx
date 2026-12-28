@@ -19,8 +19,8 @@ export default function QuizResultPage() {
     enabled: !!attemptId,
   });
 
-  if (isLoading || !result) return <AppLayout><PageSpinner /></AppLayout>;
-  if (isError) return <AppLayout><ErrorState message="Couldn't load this result." /></AppLayout>;
+  if (isLoading) return <AppLayout><PageSpinner /></AppLayout>;
+  if (isError || !result) return <AppLayout><ErrorState message="Couldn't load this result." /></AppLayout>;
 
   return (
     <AppLayout>

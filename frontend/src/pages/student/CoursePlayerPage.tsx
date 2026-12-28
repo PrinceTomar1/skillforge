@@ -1,12 +1,12 @@
 import { useEffect } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ChevronLeft, ChevronRight, Circle, FileQuestion, Menu, X } from "lucide-react";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import { AppLayout } from "../../components/layout/AppLayout";
 import { api, getErrorMessage } from "../../lib/api";
-import { Badge, Button, PageSpinner, ProgressBar } from "../../components/ui";
+import { Badge, Button, ErrorState, PageSpinner, ProgressBar } from "../../components/ui";
 import type { CourseDetail, Lesson } from "../../types";
 
 interface LessonProgressRow {
@@ -28,7 +28,7 @@ export default function CoursePlayerPage() {
   const queryClient = useQueryClient();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const { data: course, isLoading: courseLoading } = useQuery({
+  const { data: course, isLoading: courseLoading, isError: courseError, refetch: refetchCourse } = useQuery({
     queryKey: ["course", slug],
     queryFn: async () => (await api.get<{ course: CourseDetail }>(`/courses/${slug}`)).data.course,
     enabled: !!slug,
@@ -55,7 +55,7 @@ export default function CoursePlayerPage() {
   const allLessons = course?.modules.flatMap((m) => m.lessons) ?? [];
   const activeLessonId = lessonId ?? allLessons[0]?.id;
 
-  const { data: lesson, isLoading: lessonLoading } = useQuery({
+  const { data: lesson, isLoading: lessonLoading, isError: lessonError, error: lessonErrorDetail } = useQuery({
     queryKey: ["lesson", activeLessonId],
     queryFn: async () => (await api.get<{ lesson: Lesson }>(`/lessons/${activeLessonId}`)).data.lesson,
     enabled: !!activeLessonId,
@@ -73,7 +73,14 @@ export default function CoursePlayerPage() {
     onError: (err) => toast.error(getErrorMessage(err)),
   });
 
-  if (courseLoading || !course) return <AppLayout wide hideFooter><PageSpinner /></AppLayout>;
+  if (courseLoading) return <AppLayout wide hideFooter><PageSpinner /></AppLayout>;
+  if (courseError || !course) {
+    return (
+      <AppLayout>
+        <ErrorState message="Couldn't load this course." onRetry={() => refetchCourse()} />
+      </AppLayout>
+    );
+  }
 
   const currentIndex = allLessons.findIndex((l) => l.id === activeLessonId);
   const prevLesson = currentIndex > 0 ? allLessons[currentIndex - 1] : null;
@@ -156,7 +163,18 @@ export default function CoursePlayerPage() {
             <Menu className="h-4 w-4" /> Lessons
           </button>
 
-          {lessonLoading || !lesson ? (
+          {lessonError ? (
+            <div className="p-6">
+              <ErrorState message={getErrorMessage(lessonErrorDetail)} />
+              <p className="mt-4 text-center text-sm">
+                <Link to={`/courses/${slug}`} className="font-medium text-brand-600 hover:text-brand-700">
+                  Back to the course page
+                </Link>
+              </p>
+            </div>
+          ) : !activeLessonId ? (
+            <p className="p-10 text-center text-sm text-slate-500">This course doesn't have any lessons yet.</p>
+          ) : lessonLoading || !lesson ? (
             <PageSpinner />
           ) : (
             <div className="mx-auto max-w-3xl px-6 py-8">

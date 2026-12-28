@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage } from "../lib/api";
 import type { Role, User } from "../types";
 
@@ -37,6 +38,7 @@ function writeSessionHint(hasSession: boolean) {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(() => readSessionHint());
 
@@ -62,28 +64,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     try {
       const { data } = await api.post<{ user: User }>("/auth/login", { email, password });
+      // Drop anything cached for a previous user on this browser.
+      queryClient.clear();
       setUser(data.user);
       writeSessionHint(true);
     } catch (err) {
       throw new Error(getErrorMessage(err));
     }
-  }, []);
+  }, [queryClient]);
 
   const register = useCallback(async (name: string, email: string, password: string, role: Role) => {
     try {
       const { data } = await api.post<{ user: User }>("/auth/register", { name, email, password, role });
+      queryClient.clear();
       setUser(data.user);
       writeSessionHint(true);
     } catch (err) {
       throw new Error(getErrorMessage(err));
     }
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     await api.post("/auth/logout").catch(() => undefined);
+    // Otherwise the next person to log in on this browser briefly sees the
+    // previous user's dashboard, enrollments and tutor conversations.
+    queryClient.clear();
     setUser(null);
     writeSessionHint(false);
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo(
     () => ({ user, isLoading, login, register, logout, refreshUser, setUser }),

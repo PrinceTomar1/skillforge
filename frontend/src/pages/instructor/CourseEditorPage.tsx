@@ -170,6 +170,7 @@ export default function CourseEditorPage() {
       queryClient.invalidateQueries({ queryKey: ["documents", id] });
       toast.success("Document removed");
     },
+    onError: (err) => toast.error(getErrorMessage(err)),
   });
 
   function toggleCollapse(moduleId: string) {
@@ -450,7 +451,8 @@ function LessonFormModal({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ title, content, videoUrl, durationSeconds: durationMinutes * 60 });
+    // Round: fractional minutes (e.g. 2.5) would otherwise fail the API's integer check.
+    onSubmit({ title, content, videoUrl, durationSeconds: Math.max(0, Math.round(durationMinutes * 60)) });
   }
 
   return (

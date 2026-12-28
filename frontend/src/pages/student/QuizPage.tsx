@@ -27,6 +27,7 @@ export default function QuizPage() {
     data: quiz,
     isLoading,
     isError,
+    error,
   } = useQuery({
     queryKey: ["quiz", quizId],
     queryFn: async () => (await api.get<{ quiz: QuizForAttempt }>(`/quizzes/${quizId}`)).data.quiz,
@@ -35,14 +36,16 @@ export default function QuizPage() {
 
   const startMutation = useMutation({
     mutationFn: async () => (await api.post<{ attempt: { id: string } }>(`/quizzes/${quizId}/attempts`)).data.attempt,
-    onSuccess: (attempt) => setAttemptId(attempt.id),
-    onError: (err) => toast.error(getErrorMessage(err)),
+    onSuccess: (attempt) => {
+      setAttemptId(attempt.id);
+      // Start the clock only once there is an attempt to submit.
+      if (quiz?.timeLimitSeconds) setTimeLeft(quiz.timeLimitSeconds);
+    },
   });
 
   useEffect(() => {
-    if (quiz && !attemptId && !startMutation.isPending) {
+    if (quiz && quiz.questions.length > 0 && !attemptId && !startMutation.isPending) {
       startMutation.mutate();
-      if (quiz.timeLimitSeconds) setTimeLeft(quiz.timeLimitSeconds);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quiz]);
@@ -53,7 +56,11 @@ export default function QuizPage() {
       return (await api.post<{ result: QuizResult }>(`/quizzes/attempts/${attemptId}/submit`, payload)).data.result;
     },
     onSuccess: (result) => navigate(`/quiz/attempts/${result.id}/result`),
-    onError: (err) => toast.error(getErrorMessage(err)),
+    onError: (err) => {
+      // Let the student retry after a failed submit (e.g. a network blip).
+      submittingRef.current = false;
+      toast.error(getErrorMessage(err));
+    },
   });
 
   const handleSubmit = useCallback(() => {
@@ -73,9 +80,19 @@ export default function QuizPage() {
     return () => clearTimeout(t);
   }, [timeLeft, handleSubmit]);
 
-  if (isLoading || !quiz) return <AppLayout><PageSpinner /></AppLayout>;
-  if (isError) return <AppLayout><ErrorState message="Couldn't load this quiz." /></AppLayout>;
-  if (!attemptId) return <AppLayout><PageSpinner /></AppLayout>;
+  if (isLoading) return <AppLayout><PageSpinner /></AppLayout>;
+  if (isError || !quiz) return <AppLayout><ErrorState message={isError ? getErrorMessage(error) : "Couldn't load this quiz."} /></AppLayout>;
+  if (quiz.questions.length === 0) return <AppLayout><ErrorState message="This quiz doesn't have any questions yet." /></AppLayout>;
+  if (!attemptId) {
+    if (startMutation.isError) {
+      return (
+        <AppLayout>
+          <ErrorState message={getErrorMessage(startMutation.error)} onRetry={() => startMutation.mutate()} />
+        </AppLayout>
+      );
+    }
+    return <AppLayout><PageSpinner /></AppLayout>;
+  }
 
   const question = quiz.questions[currentIdx];
   const answeredCount = Object.keys(answers).length;

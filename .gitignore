@@ -25,6 +25,9 @@ backend/prisma/dev.db
 npm-debug.log*
 logs/
 
+# Vercel
+.vercel
+
 # Editor / OS
 .DS_Store
 .vscode/*

@@ -106,6 +106,8 @@ Then open http://localhost:5173.
 To use the real AI Tutor, set `AI_PROVIDER=gemini` and `GEMINI_API_KEY=...`
 (free key from https://aistudio.google.com/apikey) in `backend/.env`. I used
 Gemini for this. `AI_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` also works.
+If the Gemini model is overloaded or out of quota, the backend automatically
+retries on a fallback model (`GEMINI_FALLBACK_MODELS`, see `.env.example`).
 
 ### Docker
 

@@ -33,6 +33,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 // path gives up first with a clear error.
 export const GEMINI_STREAM_IDLE_TIMEOUT_MS = 45000;
 
+// How long a Gemini model gets to start answering when another model can
+// take over. Measured: healthy flash models start within ~10s even on the
+// heaviest request (quiz generation over 24 chunks of material), while an
+// overloaded one holds the request ~40s before failing with a 503.
+export const GEMINI_FIRST_CHUNK_TIMEOUT_MS = 20000;
+
 export interface LLMProvider {
   readonly name: string;
   readonly isConfigured: boolean;
@@ -91,14 +97,18 @@ class GeminiProvider implements LLMProvider {
   readonly name = "gemini";
   readonly isConfigured = true;
   private client: GoogleGenAI;
+  // The configured model first, then the fallbacks tried when it is
+  // overloaded, out of quota, or retired.
+  private models: string[];
 
   constructor() {
     this.client = new GoogleGenAI({ apiKey: env.geminiApiKey });
+    this.models = [...new Set([env.geminiModel, ...env.geminiFallbackModels].filter(Boolean))];
   }
 
-  private buildRequest(system: string, messages: ChatMessage[], maxTokens: number) {
+  private buildRequest(model: string, system: string, messages: ChatMessage[], maxTokens: number, retryAttempts: number) {
     return {
-      model: env.geminiModel,
+      model,
       contents: messages.map((m) => ({
         role: m.role === "assistant" ? ("model" as const) : ("user" as const),
         parts: [{ text: m.content }],
@@ -107,12 +117,11 @@ class GeminiProvider implements LLMProvider {
         systemInstruction: system,
         // The SDK retries 5xx/429 responses up to 5 times by default with
         // exponential backoff, which can turn a single overloaded-model
-        // error into a ~45s hang before the caller ever finds out. One
-        // quick retry still absorbs a genuinely transient blip; anything
-        // past that should surface promptly so the honest fallback message
-        // (see tutorService/generation catch blocks) shows up fast instead
-        // of the user staring at a spinner for the better part of a minute.
-        httpOptions: { retryOptions: { attempts: 2, initialDelay: 0.5, maxDelay: 2 } },
+        // error into a long hang before the caller ever finds out. The last
+        // model in the chain gets one quick retry to absorb a transient
+        // blip; earlier ones get none, because an overloaded model takes
+        // ~40s to fail and the next model is the faster way out.
+        httpOptions: { retryOptions: { attempts: retryAttempts, initialDelay: 0.5, maxDelay: 2 } },
         // Gemini's "thinking" models spend part of the output token budget
         // on internal reasoning before the visible answer, which can
         // silently truncate short responses if the budget is too tight.
@@ -135,36 +144,72 @@ class GeminiProvider implements LLMProvider {
     return withTimeout(this.generateStream(params, () => {}), 60000, "Gemini generate");
   }
 
-  // The streaming call can also stall on Render (seen live: the SSE route
-  // sent only heartbeats for minutes, never a chunk or an error). An idle
-  // watchdog — rather than a hard cap on total time — bounds that without
-  // cutting off a long answer that is still actively streaming: if no data
-  // arrives for GEMINI_STREAM_IDLE_TIMEOUT_MS, the request is aborted and the
-  // caller's existing honest-fallback path takes over.
-  async generateStream({ system, messages, maxTokens = 1024 }: GenerateParams, onChunk: (text: string) => void): Promise<string> {
+  // Tries each model in turn. Gemini's flash models regularly answer
+  // "503: this model is currently experiencing high demand" (seen live on
+  // every AI Tutor question) while other models on the same key keep
+  // working, so falling back keeps the AI features up instead of showing
+  // the error message. A model is only abandoned before it has produced any
+  // text: once part of an answer has reached the student it can't be
+  // restarted on a different model.
+  async generateStream(params: GenerateParams, onChunk: (text: string) => void): Promise<string> {
+    let lastError: unknown;
+    for (let i = 0; i < this.models.length; i++) {
+      const model = this.models[i];
+      const isLast = i === this.models.length - 1;
+      let emitted = false;
+      try {
+        return await this.streamFromModel(model, params, isLast, (text) => {
+          emitted = true;
+          onChunk(text);
+        });
+      } catch (err) {
+        lastError = err;
+        if (emitted || isLast) throw err;
+        console.warn(`Gemini model ${model} failed before answering (${describeError(err)}); trying ${this.models[i + 1]}`);
+      }
+    }
+    throw lastError;
+  }
+
+  // One model attempt, bounded by a watchdog. The streaming call can stall
+  // on Render (seen live: the SSE route sent only heartbeats for minutes,
+  // never a chunk or an error). An idle watchdog — rather than a hard cap on
+  // total time — bounds that without cutting off a long answer that is
+  // still actively streaming. Before the first chunk the budget is shorter
+  // when another model can take over.
+  private async streamFromModel(
+    model: string,
+    { system, messages, maxTokens = 1024 }: GenerateParams,
+    isLast: boolean,
+    onChunk: (text: string) => void,
+  ): Promise<string> {
     const controller = new AbortController();
-    const request = this.buildRequest(system, messages, maxTokens);
+    const request = this.buildRequest(model, system, messages, maxTokens, isLast ? 2 : 1);
     const config = { ...request.config, abortSignal: controller.signal };
 
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let rejectIdle: (err: Error) => void = () => {};
-    const idle = new Promise<never>((_, reject) => {
-      rejectIdle = reject;
+    let abandoned = false;
+    let rejectTimeout: (err: Error) => void = () => {};
+    const timedOut = new Promise<never>((_, reject) => {
+      rejectTimeout = reject;
     });
-    const armWatchdog = () => {
+    const armWatchdog = (ms: number) => {
       clearTimeout(timer);
       timer = setTimeout(() => {
+        abandoned = true;
         controller.abort();
-        rejectIdle(new Error(`Gemini stream produced no data for ${GEMINI_STREAM_IDLE_TIMEOUT_MS}ms`));
-      }, GEMINI_STREAM_IDLE_TIMEOUT_MS);
+        rejectTimeout(new Error(`Gemini model ${model} produced no data for ${ms}ms`));
+      }, ms);
     };
 
     const run = async () => {
-      armWatchdog();
+      armWatchdog(isLast ? GEMINI_STREAM_IDLE_TIMEOUT_MS : GEMINI_FIRST_CHUNK_TIMEOUT_MS);
       const stream = await this.client.models.generateContentStream({ ...request, config });
       let full = "";
       for await (const chunk of stream) {
-        armWatchdog();
+        // Never pass along text from an attempt that was already given up on.
+        if (abandoned) break;
+        armWatchdog(GEMINI_STREAM_IDLE_TIMEOUT_MS);
         const text = chunk.text;
         if (text) {
           full += text;
@@ -175,11 +220,16 @@ class GeminiProvider implements LLMProvider {
     };
 
     try {
-      return await Promise.race([run(), idle]);
+      return await Promise.race([run(), timedOut]);
     } finally {
       clearTimeout(timer);
     }
   }
+}
+
+function describeError(err: unknown): string {
+  if (typeof err === "object" && err !== null && "status" in err) return `HTTP ${String((err as { status?: unknown }).status)}`;
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**

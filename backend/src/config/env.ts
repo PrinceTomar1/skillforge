@@ -24,6 +24,12 @@ export const env = {
   anthropicModel: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-20250929",
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
   geminiModel: process.env.GEMINI_MODEL ?? "gemini-3.6-flash",
+  // Tried in order when GEMINI_MODEL is overloaded, out of quota, or retired.
+  // Comma-separated; set it to an empty string to disable fallback.
+  geminiFallbackModels: (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.5-flash-lite,gemini-3-flash-preview,gemini-flash-lite-latest")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean),
 
   embeddingProvider: (process.env.EMBEDDING_PROVIDER ?? "local") as "openai" | "local",
   openaiApiKey: process.env.OPENAI_API_KEY ?? "",

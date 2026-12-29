@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, XCircle, Trophy } from "lucide-react";
 import { AppLayout } from "../../components/layout/AppLayout";
 import { api } from "../../lib/api";
-import { Badge, Button, Card, ErrorState, PageSpinner } from "../../components/ui";
+import { Badge, Card, ErrorState, PageSpinner } from "../../components/ui";
 import type { QuizResult } from "../../types";
 
 export default function QuizResultPage() {
@@ -88,11 +88,14 @@ export default function QuizResultPage() {
         </div>
 
         <div className="mt-8 flex justify-center gap-3">
-          <Link to={`/quiz/${result.quizId}`}>
-            <Button variant="outline">Retake quiz</Button>
+          <Link
+            to={`/quiz/${result.quizId}`}
+            className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-ring"
+          >
+            Retake quiz
           </Link>
-          <Link to="/dashboard">
-            <Button>Go to dashboard</Button>
+          <Link to="/dashboard" className="inline-flex items-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-brand-700 focus-ring">
+            Go to dashboard
           </Link>
         </div>
       </div>

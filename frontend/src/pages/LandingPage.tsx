@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useState } from "react";
-import { ArrowRight, BarChart3, BookOpen, Brain, Check, Copy, Github, MessagesSquare, ShieldCheck, Sparkles, Target } from "lucide-react";
+import { ArrowRight, BarChart3, BookOpen, Brain, Check, Copy, Github, Layers, MessagesSquare, Search, ShieldCheck, Sparkles, Target } from "lucide-react";
 import { Navbar } from "../components/layout/Navbar";
 import { useAuth } from "../context/AuthContext";
 
@@ -13,7 +13,7 @@ const features = [
   {
     icon: Sparkles,
     title: "An AI Tutor that won't lie to you",
-    description: "Answers are retrieved from the actual course material via a real RAG pipeline, streamed live — and it says \"I don't know\" instead of guessing.",
+    description: "Answers are retrieved from the actual course material via a real RAG pipeline, streamed live — and it tells you plainly when an answer goes beyond the course.",
   },
   {
     icon: Brain,
@@ -41,6 +41,8 @@ const techStack = [
   "React", "TypeScript", "Vite", "Tailwind CSS", "Node.js", "Express",
   "PostgreSQL", "pgvector", "Prisma", "Claude & Gemini", "Docker", "Vitest",
 ];
+
+const SOURCE_URL = "https://github.com/PrinceTomar1/skillforge";
 
 const demoAccounts = [
   { role: "Student", email: "student@skillforge.dev", password: "Student123!" },
@@ -147,7 +149,7 @@ export default function LandingPage() {
             <p className="mt-3 text-lg leading-8 text-slate-700">
               Most "AI-powered" student projects wire a chat box up to an LLM and call it a day. I wanted to build
               the parts that are actually hard: a vector index scoped correctly per course, retrieval that's honest
-              enough to say "I don't know" instead of hallucinating, auth that hashes passwords properly, and a quiz
+              about what comes from the course and what doesn't, auth that hashes passwords properly, and a quiz
               engine that grades real answers instead of a hardcoded score.
             </p>
             <p className="mt-4 text-slate-600">
@@ -185,12 +187,12 @@ export default function LandingPage() {
           </div>
           <div className="mx-auto mt-14 grid max-w-5xl grid-cols-1 gap-6 sm:grid-cols-3">
             {[
-              { step: "1. Ingest & embed", detail: "Lesson content and uploaded documents are chunked, embedded, and stored in a vector index scoped to each course." },
-              { step: "2. Retrieve", detail: "Your question is embedded and matched against the course's chunks via nearest-neighbor vector search." },
-              { step: "3. Generate, grounded", detail: "Retrieved passages are placed in the prompt so the LLM answers from real material — and says so honestly when it can't find an answer." },
+              { icon: Layers, step: "1. Ingest & embed", detail: "Lesson content and uploaded documents are chunked, embedded, and stored in a vector index scoped to each course." },
+              { icon: Search, step: "2. Retrieve", detail: "Your question is embedded and matched against the course's chunks via nearest-neighbor vector search." },
+              { icon: MessagesSquare, step: "3. Generate, grounded", detail: "Retrieved passages are placed in the prompt so the LLM answers from real material — and says so plainly when it has to go beyond it." },
             ].map((s, i) => (
               <div key={s.step} className="relative rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-                <MessagesSquare className="h-5 w-5 text-brand-600" />
+                <s.icon className="h-5 w-5 text-brand-600" />
                 <h3 className="mt-4 text-sm font-semibold text-slate-900">{s.step}</h3>
                 <p className="mt-2 text-sm text-slate-600">{s.detail}</p>
                 {i < 2 && <ArrowRight className="absolute -right-3 top-1/2 hidden h-5 w-5 -translate-y-1/2 text-slate-300 sm:block" />}
@@ -203,12 +205,13 @@ export default function LandingPage() {
       <section className="mx-auto max-w-7xl px-4 py-20 text-center sm:px-6 lg:px-8">
         <h2 className="text-2xl font-bold text-slate-900">That's the pitch. The rest is just using it.</h2>
         <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
-          <Link to="/signup" className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">
-            Create a free account <ArrowRight className="h-4 w-4" />
+          <Link to={primaryCta} className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">
+            {user ? "Go to your dashboard" : "Create a free account"} <ArrowRight className="h-4 w-4" />
           </Link>
           <a
-            href="#"
-            onClick={(e) => e.preventDefault()}
+            href={SOURCE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-6 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Github className="h-4 w-4" /> View source

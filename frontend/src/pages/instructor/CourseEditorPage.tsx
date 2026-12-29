@@ -1,12 +1,13 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   BookOpen,
   ChevronDown,
   ChevronUp,
   FileQuestion,
   FileText,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -15,7 +16,7 @@ import {
 import toast from "react-hot-toast";
 import { AppLayout } from "../../components/layout/AppLayout";
 import { api, getErrorMessage } from "../../lib/api";
-import { Badge, Button, Card, ErrorState, Input, Label, PageSpinner, Textarea } from "../../components/ui";
+import { Badge, Button, Card, ErrorState, Input, Label, PageSpinner, Select, Textarea } from "../../components/ui";
 import { Modal } from "../../components/Modal";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { CourseLevel } from "../../types";
@@ -43,6 +44,7 @@ interface InstructorFullCourse {
   description: string;
   category: string;
   level: CourseLevel;
+  thumbnailUrl: string | null;
   isPublished: boolean;
   modules: InstructorModule[];
 }
@@ -60,13 +62,16 @@ const statusTone = { PENDING: "slate", PROCESSING: "amber", READY: "green", FAIL
 
 export default function CourseEditorPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [moduleModal, setModuleModal] = useState<{ mode: "create" | "edit"; module?: InstructorModule } | null>(null);
   const [lessonModal, setLessonModal] = useState<{ moduleId: string; lesson?: InstructorLesson } | null>(null);
   const [deleteModule, setDeleteModule] = useState<InstructorModule | null>(null);
   const [deleteLesson, setDeleteLesson] = useState<InstructorLesson | null>(null);
+  const [deleteDoc, setDeleteDoc] = useState<CourseDocument | null>(null);
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
 
   const { data: course, isLoading, isError } = useQuery({
@@ -84,7 +89,32 @@ export default function CourseEditorPage() {
 
   function invalidate() {
     queryClient.invalidateQueries({ queryKey: ["instructor-course", id] });
+    // The course list and dashboard show lesson counts and publish state too.
+    queryClient.invalidateQueries({ queryKey: ["instructor-courses"] });
+    queryClient.invalidateQueries({ queryKey: ["dashboard", "instructor"] });
   }
+
+  const saveDetailsMutation = useMutation({
+    mutationFn: async (data: CourseDetailsInput) => api.patch(`/courses/${id}`, data),
+    onSuccess: () => {
+      invalidate();
+      setDetailsOpen(false);
+      toast.success("Course details saved");
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  // Hand-written quizzes: the API always supported them, but the editor only
+  // offered AI generation, so without an AI key there was no way to add one.
+  const createQuizMutation = useMutation({
+    mutationFn: async (lesson: InstructorLesson) =>
+      (await api.post<{ quiz: { id: string } }>(`/quizzes/lessons/${lesson.id}`, { title: `${lesson.title} — Quiz` })).data.quiz,
+    onSuccess: (quiz) => {
+      invalidate();
+      navigate(`/instructor/quizzes/${quiz.id}/edit`);
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
 
   const publishMutation = useMutation({
     mutationFn: async () => api.patch(`/courses/${id}`, { isPublished: !course?.isPublished }),
@@ -168,6 +198,7 @@ export default function CourseEditorPage() {
     mutationFn: async (docId: string) => api.delete(`/documents/${docId}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["documents", id] });
+      setDeleteDoc(null);
       toast.success("Document removed");
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -200,9 +231,15 @@ export default function CourseEditorPage() {
           <h1 className="text-2xl font-bold text-slate-900">{course.title}</h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-500">{course.description}</p>
         </div>
-        <div className="flex gap-2">
-          <Link to={`/instructor/courses/${id}/analytics`}>
-            <Button variant="outline">View analytics</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" icon={<Pencil className="h-4 w-4" />} onClick={() => setDetailsOpen(true)}>
+            Edit details
+          </Button>
+          <Link
+            to={`/instructor/courses/${id}/analytics`}
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-ring"
+          >
+            View analytics
           </Link>
           <Button variant={course.isPublished ? "outline" : "primary"} onClick={() => publishMutation.mutate()} isLoading={publishMutation.isPending}>
             {course.isPublished ? "Unpublish" : "Publish course"}
@@ -244,7 +281,7 @@ export default function CourseEditorPage() {
                         >
                           Edit
                         </button>
-                        <button onClick={() => setDeleteModule(module)} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
+                        <button onClick={() => setDeleteModule(module)} aria-label={`Delete module ${module.title}`} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -267,24 +304,32 @@ export default function CourseEditorPage() {
                               </div>
                               <div className="flex items-center gap-1.5">
                                 {lesson.quizzes.length > 0 ? (
-                                  <Link to={`/instructor/quizzes/${lesson.quizzes[0].id}/edit`} className="rounded-lg px-2.5 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50">
+                                  <Link to={`/instructor/quizzes/${lesson.quizzes[0].id}/edit`} className="whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50">
                                     Edit quiz
                                   </Link>
                                 ) : (
                                   <>
                                     <button
+                                      onClick={() => createQuizMutation.mutate(lesson)}
+                                      disabled={createQuizMutation.isPending}
+                                      className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                                    >
+                                      <Plus className="h-3 w-3" /> Add quiz
+                                    </button>
+                                    <button
                                       onClick={() => generateQuizMutation.mutate(lesson.id)}
                                       disabled={generateQuizMutation.isPending}
                                       className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50 disabled:opacity-50"
                                     >
-                                      <Sparkles className="h-3 w-3" /> AI Quiz
+                                      <Sparkles className="h-3 w-3" />
+                                      {generateQuizMutation.isPending && generateQuizMutation.variables === lesson.id ? "Generating…" : "AI Quiz"}
                                     </button>
                                   </>
                                 )}
                                 <button onClick={() => setLessonModal({ moduleId: module.id, lesson })} className="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">
                                   Edit
                                 </button>
-                                <button onClick={() => setDeleteLesson(lesson)} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
+                                <button onClick={() => setDeleteLesson(lesson)} aria-label={`Delete lesson ${lesson.title}`} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
                               </div>
@@ -312,7 +357,7 @@ export default function CourseEditorPage() {
           </div>
           <Card className="p-5">
             <p className="mb-3 text-xs text-slate-500">
-              Upload supplementary material (PDF, TXT, MD). It's chunked and embedded automatically so the AI Tutor can cite it.
+              Lesson text is indexed for the AI Tutor automatically. Upload supplementary material (PDF, TXT, MD) and it's chunked and embedded the same way.
             </p>
             <input
               ref={fileInputRef}
@@ -338,12 +383,18 @@ export default function CourseEditorPage() {
                       <div className="mt-1 flex items-center gap-1.5">
                         <Badge tone={statusTone[doc.status]}>{doc.status}</Badge>
                         {doc.status === "READY" && <span className="text-[11px] text-slate-400">{doc._count.chunks} chunks</span>}
+                        {doc.sourceType === "LESSON_CONTENT" && <span className="text-[11px] text-slate-400">· lesson text</span>}
                       </div>
                     </div>
                   </div>
-                  <button onClick={() => deleteDocMutation.mutate(doc.id)} className="rounded p-1 text-red-400 hover:bg-red-50">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {/* A lesson's own text is indexed automatically and kept in sync
+                      when the lesson is saved; deleting it here would silently drop
+                      the lesson from the AI Tutor while students still see it. */}
+                  {doc.sourceType !== "LESSON_CONTENT" && (
+                    <button onClick={() => setDeleteDoc(doc)} aria-label={`Delete document ${doc.title}`} className="rounded p-1 text-red-400 hover:bg-red-50">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </li>
               ))}
               {documents?.length === 0 && <p className="text-center text-xs text-slate-400">No documents uploaded yet.</p>}
@@ -352,22 +403,33 @@ export default function CourseEditorPage() {
         </div>
       </div>
 
-      <ModuleFormModal
-        key={moduleModal?.module?.id ?? "new-module"}
-        isOpen={!!moduleModal}
-        onClose={() => setModuleModal(null)}
-        initial={moduleModal?.module}
-        onSubmit={(data) => saveModuleMutation.mutate(data)}
-        isLoading={saveModuleMutation.isPending}
-      />
-      <LessonFormModal
-        key={lessonModal?.lesson?.id ?? `new-lesson-${lessonModal?.moduleId ?? ""}`}
-        isOpen={!!lessonModal}
-        onClose={() => setLessonModal(null)}
-        initial={lessonModal?.lesson}
-        onSubmit={(data) => saveLessonMutation.mutate(data)}
-        isLoading={saveLessonMutation.isPending}
-      />
+      {/* Mounted only while open, so every open starts from the saved data.
+          (They used to stay mounted, and a new lesson silently inherited the
+          previous one's content, video URL and duration.) */}
+      {moduleModal && (
+        <ModuleFormModal
+          onClose={() => setModuleModal(null)}
+          initial={moduleModal.module}
+          onSubmit={(data) => saveModuleMutation.mutate(data)}
+          isLoading={saveModuleMutation.isPending}
+        />
+      )}
+      {lessonModal && (
+        <LessonFormModal
+          onClose={() => setLessonModal(null)}
+          initial={lessonModal.lesson}
+          onSubmit={(data) => saveLessonMutation.mutate(data)}
+          isLoading={saveLessonMutation.isPending}
+        />
+      )}
+      {detailsOpen && (
+        <CourseDetailsModal
+          course={course}
+          onClose={() => setDetailsOpen(false)}
+          onSubmit={(data) => saveDetailsMutation.mutate(data)}
+          isLoading={saveDetailsMutation.isPending}
+        />
+      )}
 
       <ConfirmDialog
         isOpen={!!deleteModule}
@@ -377,6 +439,15 @@ export default function CourseEditorPage() {
         description={`This deletes "${deleteModule?.title}" and all of its lessons. This cannot be undone.`}
         confirmLabel="Delete module"
         isLoading={deleteModuleMutation.isPending}
+      />
+      <ConfirmDialog
+        isOpen={!!deleteDoc}
+        onClose={() => setDeleteDoc(null)}
+        onConfirm={() => deleteDoc && deleteDocMutation.mutate(deleteDoc.id)}
+        title="Remove document?"
+        description={`"${deleteDoc?.title}" will be removed and the AI Tutor will stop using it. This cannot be undone.`}
+        confirmLabel="Remove document"
+        isLoading={deleteDocMutation.isPending}
       />
       <ConfirmDialog
         isOpen={!!deleteLesson}
@@ -392,13 +463,11 @@ export default function CourseEditorPage() {
 }
 
 function ModuleFormModal({
-  isOpen,
   onClose,
   initial,
   onSubmit,
   isLoading,
 }: {
-  isOpen: boolean;
   onClose: () => void;
   initial?: InstructorModule;
   onSubmit: (data: { title: string; description: string }) => void;
@@ -413,15 +482,15 @@ function ModuleFormModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={initial ? "Edit module" : "Add module"}>
-      <form key={initial?.id ?? "new"} onSubmit={handleSubmit} className="space-y-4">
+    <Modal isOpen onClose={onClose} title={initial ? "Edit module" : "Add module"}>
+      <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <Label htmlFor="mtitle">Title</Label>
-          <Input id="mtitle" required defaultValue={initial?.title} onChange={(e) => setTitle(e.target.value)} />
+          <Input id="mtitle" required minLength={2} value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
         <div>
           <Label htmlFor="mdesc">Description (optional)</Label>
-          <Textarea id="mdesc" rows={2} defaultValue={initial?.description ?? ""} onChange={(e) => setDescription(e.target.value)} />
+          <Textarea id="mdesc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
         <Button type="submit" className="w-full" isLoading={isLoading}>
           Save module
@@ -432,13 +501,11 @@ function ModuleFormModal({
 }
 
 function LessonFormModal({
-  isOpen,
   onClose,
   initial,
   onSubmit,
   isLoading,
 }: {
-  isOpen: boolean;
   onClose: () => void;
   initial?: InstructorLesson;
   onSubmit: (data: { title: string; content: string; videoUrl: string; durationSeconds: number }) => void;
@@ -456,20 +523,20 @@ function LessonFormModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={initial ? "Edit lesson" : "Add lesson"} size="lg">
-      <form key={initial?.id ?? "new"} onSubmit={handleSubmit} className="space-y-4">
+    <Modal isOpen onClose={onClose} title={initial ? "Edit lesson" : "Add lesson"} size="lg">
+      <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <Label htmlFor="ltitle">Title</Label>
-          <Input id="ltitle" required defaultValue={initial?.title} onChange={(e) => setTitle(e.target.value)} />
+          <Input id="ltitle" required minLength={2} value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
             <Label htmlFor="lvideo">Video URL (optional)</Label>
-            <Input id="lvideo" type="url" defaultValue={initial?.videoUrl ?? ""} onChange={(e) => setVideoUrl(e.target.value)} placeholder="YouTube link or .mp4 URL" />
+            <Input id="lvideo" type="url" value={videoUrl} onChange={(e) => setVideoUrl(e.target.value)} placeholder="YouTube link or .mp4 URL" />
           </div>
           <div>
             <Label htmlFor="lduration">Duration (minutes)</Label>
-            <Input id="lduration" type="number" min={0} defaultValue={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} />
+            <Input id="lduration" type="number" min={0} value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} />
           </div>
         </div>
         <div>
@@ -477,7 +544,7 @@ function LessonFormModal({
           <Textarea
             id="lcontent"
             rows={10}
-            defaultValue={initial?.content ?? ""}
+            value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder="Write the lesson content here. This is what students read, and what the AI Tutor retrieves from."
           />
@@ -485,6 +552,73 @@ function LessonFormModal({
         </div>
         <Button type="submit" className="w-full" isLoading={isLoading}>
           Save lesson
+        </Button>
+      </form>
+    </Modal>
+  );
+}
+
+interface CourseDetailsInput {
+  title: string;
+  description: string;
+  category: string;
+  level: CourseLevel;
+  thumbnailUrl: string;
+}
+
+function CourseDetailsModal({
+  course,
+  onClose,
+  onSubmit,
+  isLoading,
+}: {
+  course: InstructorFullCourse;
+  onClose: () => void;
+  onSubmit: (data: CourseDetailsInput) => void;
+  isLoading: boolean;
+}) {
+  const [title, setTitle] = useState(course.title);
+  const [description, setDescription] = useState(course.description);
+  const [category, setCategory] = useState(course.category);
+  const [level, setLevel] = useState<CourseLevel>(course.level);
+  const [thumbnailUrl, setThumbnailUrl] = useState(course.thumbnailUrl ?? "");
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    onSubmit({ title, description, category, level, thumbnailUrl });
+  }
+
+  return (
+    <Modal isOpen onClose={onClose} title="Edit course details" size="lg">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <Label htmlFor="ctitle">Course title</Label>
+          <Input id="ctitle" required minLength={3} maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </div>
+        <div>
+          <Label htmlFor="cdesc">Description</Label>
+          <Textarea id="cdesc" required minLength={10} rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <Label htmlFor="ccategory">Category</Label>
+            <Input id="ccategory" required minLength={2} value={category} onChange={(e) => setCategory(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="clevel">Level</Label>
+            <Select id="clevel" value={level} onChange={(e) => setLevel(e.target.value as CourseLevel)}>
+              <option value="BEGINNER">Beginner</option>
+              <option value="INTERMEDIATE">Intermediate</option>
+              <option value="ADVANCED">Advanced</option>
+            </Select>
+          </div>
+        </div>
+        <div>
+          <Label htmlFor="cthumb">Thumbnail image URL (optional)</Label>
+          <Input id="cthumb" type="url" value={thumbnailUrl} onChange={(e) => setThumbnailUrl(e.target.value)} placeholder="https://..." />
+        </div>
+        <Button type="submit" className="w-full" isLoading={isLoading}>
+          Save details
         </Button>
       </form>
     </Modal>

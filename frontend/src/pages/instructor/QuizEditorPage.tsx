@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
-import { Plus, Trash2 } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ChevronLeft, Plus, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { AppLayout } from "../../components/layout/AppLayout";
 import { api, getErrorMessage } from "../../lib/api";
@@ -25,15 +25,17 @@ interface EditableQuiz {
   passingScore: number;
   timeLimitSeconds: number | null;
   isAiGenerated: boolean;
-  lesson: { title: string };
+  lesson: { title: string; module: { courseId: string } };
   questions: EditableQuestion[];
 }
 
 export default function QuizEditorPage() {
   const { quizId } = useParams<{ quizId: string }>();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [questionModal, setQuestionModal] = useState<{ question?: EditableQuestion } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<EditableQuestion | null>(null);
+  const [confirmDeleteQuiz, setConfirmDeleteQuiz] = useState(false);
 
   const { data: quiz, isLoading, isError } = useQuery({
     queryKey: ["quiz-edit", quizId],
@@ -46,7 +48,7 @@ export default function QuizEditorPage() {
   }
 
   const settingsMutation = useMutation({
-    mutationFn: async (data: { passingScore: number; timeLimitSeconds: number | null }) => api.patch(`/quizzes/${quizId}`, data),
+    mutationFn: async (data: { title: string; passingScore: number; timeLimitSeconds: number | null }) => api.patch(`/quizzes/${quizId}`, data),
     onSuccess: () => {
       invalidate();
       toast.success("Quiz settings saved");
@@ -61,6 +63,19 @@ export default function QuizEditorPage() {
       invalidate();
       setQuestionModal(null);
       toast.success("Question saved");
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  // Without this an AI-generated quiz could never be removed or regenerated:
+  // the course editor only offers "AI Quiz" for lessons with no quiz.
+  const deleteQuizMutation = useMutation({
+    mutationFn: async () => api.delete(`/quizzes/${quizId}`),
+    onSuccess: () => {
+      toast.success("Quiz deleted");
+      const courseId = quiz?.lesson.module.courseId;
+      queryClient.invalidateQueries({ queryKey: ["instructor-course", courseId] });
+      navigate(courseId ? `/instructor/courses/${courseId}/edit` : "/instructor/courses");
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   });
@@ -81,9 +96,15 @@ export default function QuizEditorPage() {
   return (
     <AppLayout>
       <div className="mb-6">
+        <Link
+          to={`/instructor/courses/${quiz.lesson.module.courseId}/edit`}
+          className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:text-brand-700"
+        >
+          <ChevronLeft className="h-4 w-4" /> Back to course
+        </Link>
         <p className="text-sm text-slate-500">{quiz.lesson.title}</p>
         <h1 className="text-2xl font-bold text-slate-900">{quiz.title}</h1>
-        {quiz.isAiGenerated && <p className="mt-1 text-xs font-medium text-brand-600">AI-generated — review carefully before publishing to students.</p>}
+        {quiz.isAiGenerated && <p className="mt-1 text-xs font-medium text-brand-600">AI-generated — students in this course can already take it, so review the questions carefully.</p>}
       </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
@@ -105,7 +126,7 @@ export default function QuizEditorPage() {
                     <button onClick={() => setQuestionModal({ question: q })} className="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">
                       Edit
                     </button>
-                    <button onClick={() => setDeleteTarget(q)} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
+                    <button onClick={() => setDeleteTarget(q)} aria-label={`Delete question ${i + 1}`} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -129,16 +150,31 @@ export default function QuizEditorPage() {
             <h3 className="mb-4 font-semibold text-slate-900">Quiz settings</h3>
             <QuizSettingsForm quiz={quiz} onSave={(data) => settingsMutation.mutate(data)} isLoading={settingsMutation.isPending} />
           </Card>
+          <Button variant="outline" className="mt-4 w-full text-red-600" icon={<Trash2 className="h-4 w-4" />} onClick={() => setConfirmDeleteQuiz(true)}>
+            Delete quiz
+          </Button>
         </div>
       </div>
 
-      <QuestionFormModal
-        key={questionModal?.question?.id ?? "new-question"}
-        isOpen={!!questionModal}
-        onClose={() => setQuestionModal(null)}
-        initial={questionModal?.question}
-        onSubmit={(data) => saveQuestionMutation.mutate(data)}
-        isLoading={saveQuestionMutation.isPending}
+      {/* Mounted only while open: it used to stay mounted, so "Add question"
+          reopened pre-filled with the previous question. */}
+      {questionModal && (
+        <QuestionFormModal
+          onClose={() => setQuestionModal(null)}
+          initial={questionModal.question}
+          onSubmit={(data) => saveQuestionMutation.mutate(data)}
+          isLoading={saveQuestionMutation.isPending}
+        />
+      )}
+
+      <ConfirmDialog
+        isOpen={confirmDeleteQuiz}
+        onClose={() => setConfirmDeleteQuiz(false)}
+        onConfirm={() => deleteQuizMutation.mutate()}
+        title="Delete quiz?"
+        description="This deletes the quiz, its questions, and every student attempt. This cannot be undone."
+        confirmLabel="Delete quiz"
+        isLoading={deleteQuizMutation.isPending}
       />
 
       <ConfirmDialog
@@ -154,17 +190,30 @@ export default function QuizEditorPage() {
   );
 }
 
-function QuizSettingsForm({ quiz, onSave, isLoading }: { quiz: EditableQuiz; onSave: (data: { passingScore: number; timeLimitSeconds: number | null }) => void; isLoading: boolean }) {
+function QuizSettingsForm({
+  quiz,
+  onSave,
+  isLoading,
+}: {
+  quiz: EditableQuiz;
+  onSave: (data: { title: string; passingScore: number; timeLimitSeconds: number | null }) => void;
+  isLoading: boolean;
+}) {
+  const [title, setTitle] = useState(quiz.title);
   const [passingScore, setPassingScore] = useState(quiz.passingScore);
   const [timeLimitMinutes, setTimeLimitMinutes] = useState(quiz.timeLimitSeconds ? Math.round(quiz.timeLimitSeconds / 60) : 0);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSave({ passingScore, timeLimitSeconds: timeLimitMinutes > 0 ? Math.round(timeLimitMinutes * 60) : null });
+    onSave({ title, passingScore, timeLimitSeconds: timeLimitMinutes > 0 ? Math.round(timeLimitMinutes * 60) : null });
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      <div>
+        <Label htmlFor="quizTitle">Title</Label>
+        <Input id="quizTitle" required minLength={2} maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} />
+      </div>
       <div>
         <Label htmlFor="passingScore">Passing score (%)</Label>
         <Input id="passingScore" type="number" min={0} max={100} value={passingScore} onChange={(e) => setPassingScore(Number(e.target.value))} />
@@ -181,13 +230,11 @@ function QuizSettingsForm({ quiz, onSave, isLoading }: { quiz: EditableQuiz; onS
 }
 
 function QuestionFormModal({
-  isOpen,
   onClose,
   initial,
   onSubmit,
   isLoading,
 }: {
-  isOpen: boolean;
   onClose: () => void;
   initial?: EditableQuestion;
   onSubmit: (data: { prompt: string; options: string[]; correctOption: number; explanation: string; topic: string }) => void;
@@ -209,7 +256,7 @@ function QuestionFormModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={initial ? "Edit question" : "Add question"} size="lg">
+    <Modal isOpen onClose={onClose} title={initial ? "Edit question" : "Add question"} size="lg">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <Label htmlFor="qprompt">Question</Label>

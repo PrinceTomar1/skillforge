@@ -68,5 +68,10 @@ export async function listCourseDocuments(instructorId: string, courseId: string
 export async function deleteDocument(instructorId: string, documentId: string) {
   const document = await prisma.document.findUniqueOrThrow({ where: { id: documentId } });
   await assertOwnsCourse(instructorId, document.courseId);
+  // A lesson's own text is re-indexed whenever the lesson is saved; deleting
+  // it here would quietly drop that lesson from the AI Tutor.
+  if (document.sourceType === "LESSON_CONTENT") {
+    throw ApiError.badRequest("This is a lesson's own text. Edit or delete the lesson to change it.");
+  }
   await prisma.document.delete({ where: { id: documentId } });
 }

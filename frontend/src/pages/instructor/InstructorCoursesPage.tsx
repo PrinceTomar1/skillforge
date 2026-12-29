@@ -121,6 +121,7 @@ export default function InstructorCoursesPage() {
                 </button>
                 <button
                   onClick={() => setDeleteTarget(c)}
+                  aria-label={`Delete course ${c.title}`}
                   className="ml-auto flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />

@@ -154,6 +154,18 @@ describe("Authorization and input regressions", () => {
     expect(await testPrisma.document.count({ where: { lessonId: lesson.id, sourceType: "LESSON_CONTENT" } })).toBe(0);
   });
 
+  it("refuses to delete a lesson's own indexed text, but allows deleting uploads", async () => {
+    const { instructor, course, lesson } = await setUpCourse("teacher@example.com", "Docs Course");
+    const lessonDoc = await testPrisma.document.findFirstOrThrow({ where: { lessonId: lesson.id, sourceType: "LESSON_CONTENT" } });
+    expect((await instructor.delete(`/api/documents/${lessonDoc.id}`)).status).toBe(400);
+
+    const upload = await instructor
+      .post(`/api/documents/course/${course.id}`)
+      .attach("file", Buffer.from("Barn owls hunt by sound and can catch prey in total darkness."), "notes.txt");
+    expect(upload.status).toBe(201);
+    expect((await instructor.delete(`/api/documents/${upload.body.document.id}`)).status).toBe(204);
+  });
+
   it("returns a clear 413 when an upload is too large", async () => {
     const { instructor, course } = await setUpCourse("teacher@example.com", "Upload Course");
     const big = Buffer.alloc(11 * 1024 * 1024, "a");

@@ -74,6 +74,18 @@ export async function assertOwnsCourse(instructorId: string, courseId: string) {
   return course;
 }
 
+export const SAMPLE_COURSE_READ_ONLY =
+  "This is a shared sample course, so it can't be changed. Create your own course from My Courses to try editing.";
+
+// Every write to a course's content goes through here. Sample courses are
+// seeded content that every visitor sees through the published demo logins,
+// so they stay read-only; reads use assertOwnsCourse.
+export async function assertCanModifyCourse(instructorId: string, courseId: string) {
+  const course = await assertOwnsCourse(instructorId, courseId);
+  if (course.isSample) throw ApiError.forbidden(SAMPLE_COURSE_READ_ONLY);
+  return course;
+}
+
 export async function createCourse(instructorId: string, data: {
   title: string;
   description: string;
@@ -96,12 +108,12 @@ export async function createCourse(instructorId: string, data: {
 export async function updateCourse(instructorId: string, courseId: string, data: Partial<{
   title: string; description: string; category: string; level: "BEGINNER" | "INTERMEDIATE" | "ADVANCED"; thumbnailUrl: string; isPublished: boolean;
 }>) {
-  await assertOwnsCourse(instructorId, courseId);
+  await assertCanModifyCourse(instructorId, courseId);
   return prisma.course.update({ where: { id: courseId }, data });
 }
 
 export async function deleteCourse(instructorId: string, courseId: string) {
-  await assertOwnsCourse(instructorId, courseId);
+  await assertCanModifyCourse(instructorId, courseId);
   await prisma.course.delete({ where: { id: courseId } });
 }
 
@@ -130,7 +142,7 @@ export async function listInstructorCourses(instructorId: string) {
 // --- Modules ---
 
 export async function createModule(instructorId: string, courseId: string, data: { title: string; description?: string }) {
-  await assertOwnsCourse(instructorId, courseId);
+  await assertCanModifyCourse(instructorId, courseId);
   const maxOrder = await prisma.module.aggregate({ where: { courseId }, _max: { order: true } });
   return prisma.module.create({
     data: { ...data, courseId, order: (maxOrder._max.order ?? -1) + 1 },
@@ -139,18 +151,18 @@ export async function createModule(instructorId: string, courseId: string, data:
 
 export async function updateModule(instructorId: string, moduleId: string, data: Partial<{ title: string; description: string; order: number }>) {
   const module = await prisma.module.findUniqueOrThrow({ where: { id: moduleId } });
-  await assertOwnsCourse(instructorId, module.courseId);
+  await assertCanModifyCourse(instructorId, module.courseId);
   return prisma.module.update({ where: { id: moduleId }, data });
 }
 
 export async function deleteModule(instructorId: string, moduleId: string) {
   const module = await prisma.module.findUniqueOrThrow({ where: { id: moduleId } });
-  await assertOwnsCourse(instructorId, module.courseId);
+  await assertCanModifyCourse(instructorId, module.courseId);
   await prisma.module.delete({ where: { id: moduleId } });
 }
 
 export async function reorderModules(instructorId: string, courseId: string, orderedIds: string[]) {
-  await assertOwnsCourse(instructorId, courseId);
+  await assertCanModifyCourse(instructorId, courseId);
   const owned = await prisma.module.count({ where: { id: { in: orderedIds }, courseId } });
   if (owned !== new Set(orderedIds).size) throw ApiError.badRequest("Every module id must belong to this course.");
   await prisma.$transaction(orderedIds.map((id, index) => prisma.module.update({ where: { id }, data: { order: index } })));
@@ -160,7 +172,7 @@ export async function reorderModules(instructorId: string, courseId: string, ord
 
 async function assertOwnsModule(instructorId: string, moduleId: string) {
   const module = await prisma.module.findUniqueOrThrow({ where: { id: moduleId } });
-  await assertOwnsCourse(instructorId, module.courseId);
+  await assertCanModifyCourse(instructorId, module.courseId);
   return module;
 }
 
@@ -180,7 +192,7 @@ export async function updateLesson(instructorId: string, lessonId: string, data:
   title: string; content: string; videoUrl: string; durationSeconds: number; order: number;
 }>) {
   const lesson = await prisma.lesson.findUniqueOrThrow({ where: { id: lessonId }, include: { module: true } });
-  await assertOwnsCourse(instructorId, lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, lesson.module.courseId);
   const updated = await prisma.lesson.update({ where: { id: lessonId }, data });
   if (data.content !== undefined) await ingestLessonContent(lessonId).catch((e) => console.error("Ingestion failed:", e));
   return updated;
@@ -188,7 +200,7 @@ export async function updateLesson(instructorId: string, lessonId: string, data:
 
 export async function deleteLesson(instructorId: string, lessonId: string) {
   const lesson = await prisma.lesson.findUniqueOrThrow({ where: { id: lessonId }, include: { module: true } });
-  await assertOwnsCourse(instructorId, lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, lesson.module.courseId);
   await prisma.lesson.delete({ where: { id: lessonId } });
 }
 

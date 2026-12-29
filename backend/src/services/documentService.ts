@@ -1,6 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../utils/errors";
-import { assertOwnsCourse } from "./courseService";
+import { assertCanModifyCourse, assertOwnsCourse } from "./courseService";
 import { ingestUploadedDocument } from "./ai/ingestion";
 
 async function extractText(file: Express.Multer.File): Promise<string> {
@@ -30,7 +30,7 @@ export async function uploadCourseDocument(params: {
   lessonId?: string;
   file: Express.Multer.File;
 }) {
-  await assertOwnsCourse(params.instructorId, params.courseId);
+  await assertCanModifyCourse(params.instructorId, params.courseId);
   if (params.lessonId) {
     const lesson = await prisma.lesson.findFirst({ where: { id: params.lessonId, module: { courseId: params.courseId } } });
     if (!lesson) throw ApiError.badRequest("That lesson isn't part of this course.");
@@ -67,7 +67,7 @@ export async function listCourseDocuments(instructorId: string, courseId: string
 
 export async function deleteDocument(instructorId: string, documentId: string) {
   const document = await prisma.document.findUniqueOrThrow({ where: { id: documentId } });
-  await assertOwnsCourse(instructorId, document.courseId);
+  await assertCanModifyCourse(instructorId, document.courseId);
   // A lesson's own text is re-indexed whenever the lesson is saved; deleting
   // it here would quietly drop that lesson from the AI Tutor.
   if (document.sourceType === "LESSON_CONTENT") {

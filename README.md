@@ -21,6 +21,12 @@ Demo logins:
 | Student | `student@skillforge.dev` | `Student123!` |
 | Instructor | `instructor@skillforge.dev` | `Instructor123!` |
 
+Since these logins are public, the seeded accounts can't change their profile
+or password, and the four sample courses are read-only. To try editing, create
+a course of your own, either from the demo instructor account or after signing
+up. (The flags behind this are `User.isDemo` and `Course.isSample`; set
+`isSample` to false in the database if you need to edit a sample course.)
+
 ---
 
 ## What it does

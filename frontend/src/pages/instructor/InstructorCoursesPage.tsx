@@ -17,6 +17,7 @@ interface InstructorCourse {
   category: string;
   level: CourseLevel;
   isPublished: boolean;
+  isSample?: boolean;
   modules: Array<{ lessons: unknown[] }>;
   _count: { enrollments: number };
 }
@@ -101,7 +102,10 @@ export default function InstructorCoursesPage() {
             <Card key={c.id} className="p-5">
               <div className="flex items-start justify-between gap-2">
                 <h3 className="line-clamp-2 text-sm font-semibold text-slate-900">{c.title}</h3>
-                <Badge tone={c.isPublished ? "green" : "amber"}>{c.isPublished ? "Published" : "Draft"}</Badge>
+                <div className="flex shrink-0 gap-1.5">
+                  {c.isSample && <Badge tone="brand">Sample</Badge>}
+                  <Badge tone={c.isPublished ? "green" : "amber"}>{c.isPublished ? "Published" : "Draft"}</Badge>
+                </div>
               </div>
               <p className="mt-1 text-xs text-slate-500">
                 {c.category} · {c.modules.reduce((s, m) => s + m.lessons.length, 0)} lessons · {c._count.enrollments} students
@@ -113,19 +117,24 @@ export default function InstructorCoursesPage() {
                 <Link to={`/instructor/courses/${c.id}/analytics`} className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
                   <BarChart3 className="h-3.5 w-3.5" /> Analytics
                 </Link>
-                <button
-                  onClick={() => togglePublishMutation.mutate(c)}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  {c.isPublished ? "Unpublish" : "Publish"}
-                </button>
-                <button
-                  onClick={() => setDeleteTarget(c)}
-                  aria-label={`Delete course ${c.title}`}
-                  className="ml-auto flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {/* Sample courses are shared by everyone trying the demo and can't be changed. */}
+                {!c.isSample && (
+                  <>
+                    <button
+                      onClick={() => togglePublishMutation.mutate(c)}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {c.isPublished ? "Unpublish" : "Publish"}
+                    </button>
+                    <button
+                      onClick={() => setDeleteTarget(c)}
+                      aria-label={`Delete course ${c.title}`}
+                      className="ml-auto flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
               </div>
             </Card>
           ))}

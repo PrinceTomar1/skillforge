@@ -25,7 +25,7 @@ interface EditableQuiz {
   passingScore: number;
   timeLimitSeconds: number | null;
   isAiGenerated: boolean;
-  lesson: { title: string; module: { courseId: string } };
+  lesson: { title: string; module: { courseId: string; course: { isSample: boolean } } };
   questions: EditableQuestion[];
 }
 
@@ -93,6 +93,9 @@ export default function QuizEditorPage() {
   if (isLoading) return <AppLayout><PageSpinner /></AppLayout>;
   if (isError || !quiz) return <AppLayout><ErrorState message="Couldn't load this quiz." /></AppLayout>;
 
+  // Quizzes in shared sample courses are view-only (the API refuses changes).
+  const readOnly = quiz.lesson.module.course.isSample;
+
   return (
     <AppLayout>
       <div className="mb-6">
@@ -104,16 +107,30 @@ export default function QuizEditorPage() {
         </Link>
         <p className="text-sm text-slate-500">{quiz.lesson.title}</p>
         <h1 className="text-2xl font-bold text-slate-900">{quiz.title}</h1>
-        {quiz.isAiGenerated && <p className="mt-1 text-xs font-medium text-brand-600">AI-generated — students in this course can already take it, so review the questions carefully.</p>}
+        {quiz.isAiGenerated && !readOnly && (
+          <p className="mt-1 text-xs font-medium text-brand-600">AI-generated — students in this course can already take it, so review the questions carefully.</p>
+        )}
       </div>
+
+      {readOnly && (
+        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          This quiz belongs to a shared sample course, so it's view-only.{" "}
+          <Link to="/instructor/courses" className="font-medium underline hover:text-amber-900">
+            Create your own course
+          </Link>{" "}
+          to try writing quizzes.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-bold text-slate-900">Questions ({quiz.questions.length})</h2>
-            <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setQuestionModal({})}>
-              Add question
-            </Button>
+            {!readOnly && (
+              <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setQuestionModal({})}>
+                Add question
+              </Button>
+            )}
           </div>
           <div className="space-y-3">
             {quiz.questions.map((q, i) => (
@@ -122,14 +139,16 @@ export default function QuizEditorPage() {
                   <p className="text-sm font-medium text-slate-900">
                     {i + 1}. {q.prompt}
                   </p>
-                  <div className="flex shrink-0 gap-1.5">
-                    <button onClick={() => setQuestionModal({ question: q })} className="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">
-                      Edit
-                    </button>
-                    <button onClick={() => setDeleteTarget(q)} aria-label={`Delete question ${i + 1}`} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  {!readOnly && (
+                    <div className="flex shrink-0 gap-1.5">
+                      <button onClick={() => setQuestionModal({ question: q })} className="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">
+                        Edit
+                      </button>
+                      <button onClick={() => setDeleteTarget(q)} aria-label={`Delete question ${i + 1}`} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <ul className="mt-3 space-y-1">
                   {q.options.map((o, oi) => (
@@ -148,11 +167,13 @@ export default function QuizEditorPage() {
         <div>
           <Card className="p-5">
             <h3 className="mb-4 font-semibold text-slate-900">Quiz settings</h3>
-            <QuizSettingsForm quiz={quiz} onSave={(data) => settingsMutation.mutate(data)} isLoading={settingsMutation.isPending} />
+            <QuizSettingsForm quiz={quiz} readOnly={readOnly} onSave={(data) => settingsMutation.mutate(data)} isLoading={settingsMutation.isPending} />
           </Card>
-          <Button variant="outline" className="mt-4 w-full text-red-600" icon={<Trash2 className="h-4 w-4" />} onClick={() => setConfirmDeleteQuiz(true)}>
-            Delete quiz
-          </Button>
+          {!readOnly && (
+            <Button variant="outline" className="mt-4 w-full text-red-600" icon={<Trash2 className="h-4 w-4" />} onClick={() => setConfirmDeleteQuiz(true)}>
+              Delete quiz
+            </Button>
+          )}
         </div>
       </div>
 
@@ -192,10 +213,12 @@ export default function QuizEditorPage() {
 
 function QuizSettingsForm({
   quiz,
+  readOnly,
   onSave,
   isLoading,
 }: {
   quiz: EditableQuiz;
+  readOnly: boolean;
   onSave: (data: { title: string; passingScore: number; timeLimitSeconds: number | null }) => void;
   isLoading: boolean;
 }) {
@@ -210,21 +233,25 @@ function QuizSettingsForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      <div>
-        <Label htmlFor="quizTitle">Title</Label>
-        <Input id="quizTitle" required minLength={2} maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} />
-      </div>
-      <div>
-        <Label htmlFor="passingScore">Passing score (%)</Label>
-        <Input id="passingScore" type="number" min={0} max={100} value={passingScore} onChange={(e) => setPassingScore(Number(e.target.value))} />
-      </div>
-      <div>
-        <Label htmlFor="timeLimit">Time limit (minutes, 0 = none)</Label>
-        <Input id="timeLimit" type="number" min={0} value={timeLimitMinutes} onChange={(e) => setTimeLimitMinutes(Number(e.target.value))} />
-      </div>
-      <Button type="submit" className="w-full" variant="outline" isLoading={isLoading}>
-        Save settings
-      </Button>
+      <fieldset disabled={readOnly} className="space-y-4">
+        <div>
+          <Label htmlFor="quizTitle">Title</Label>
+          <Input id="quizTitle" required minLength={2} maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </div>
+        <div>
+          <Label htmlFor="passingScore">Passing score (%)</Label>
+          <Input id="passingScore" type="number" min={0} max={100} value={passingScore} onChange={(e) => setPassingScore(Number(e.target.value))} />
+        </div>
+        <div>
+          <Label htmlFor="timeLimit">Time limit (minutes, 0 = none)</Label>
+          <Input id="timeLimit" type="number" min={0} value={timeLimitMinutes} onChange={(e) => setTimeLimitMinutes(Number(e.target.value))} />
+        </div>
+      </fieldset>
+      {!readOnly && (
+        <Button type="submit" className="w-full" variant="outline" isLoading={isLoading}>
+          Save settings
+        </Button>
+      )}
     </form>
   );
 }

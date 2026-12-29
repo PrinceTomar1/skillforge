@@ -8,6 +8,8 @@ export interface User {
   role: Role;
   avatarUrl: string | null;
   bio: string | null;
+  // Shared demo login (published on the landing page): profile and password are locked.
+  isDemo?: boolean;
   createdAt: string;
 }
 

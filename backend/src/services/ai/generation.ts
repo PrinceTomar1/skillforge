@@ -3,7 +3,7 @@ import { prisma } from "../../lib/prisma";
 import { ApiError } from "../../utils/errors";
 import { getLLMProvider, isRateLimitError } from "./llmProvider";
 import { logActivity } from "../activityService";
-import { assertOwnsCourse } from "../courseService";
+import { assertCanModifyCourse } from "../courseService";
 import { assertEnrolled } from "../progressService";
 
 const GENERIC_PROVIDER_ERROR_MESSAGE = "The AI provider ran into a temporary error while generating this. Please try again in a moment.";
@@ -230,7 +230,7 @@ export async function generateQuizForLesson(params: {
   if (!lesson) throw ApiError.notFound("Lesson not found");
   // Regenerating deletes the lesson's previous AI quiz, so only the course
   // owner may do it.
-  await assertOwnsCourse(params.instructorId, lesson.module.courseId);
+  await assertCanModifyCourse(params.instructorId, lesson.module.courseId);
 
   if (!llm.isConfigured) {
     return {

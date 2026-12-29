@@ -40,13 +40,22 @@ export async function getUserById(userId: string) {
   return sanitize(user);
 }
 
+// The demo logins are published for visitors, so one visitor changing the
+// password (or renaming the instructor shown on course pages) would break
+// the demo for everyone after them.
+export const DEMO_ACCOUNT_LOCKED =
+  "This is a shared demo account, so its profile and password can't be changed. Sign up for your own account to try this.";
+
 export async function updateProfile(userId: string, data: { name?: string; bio?: string; avatarUrl?: string }) {
+  const existing = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  if (existing.isDemo) throw ApiError.forbidden(DEMO_ACCOUNT_LOCKED);
   const user = await prisma.user.update({ where: { id: userId }, data });
   return sanitize(user);
 }
 
 export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  if (user.isDemo) throw ApiError.forbidden(DEMO_ACCOUNT_LOCKED);
   const valid = await bcrypt.compare(currentPassword, user.passwordHash);
   if (!valid) throw ApiError.badRequest("Current password is incorrect.");
   const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);

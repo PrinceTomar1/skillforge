@@ -67,6 +67,9 @@ model User {
   role         Role     @default(STUDENT)
   avatarUrl    String?
   bio          String?
+  // Seeded accounts whose logins are published for visitors to try. Their
+  // profile and password can't be changed, so the demo keeps working.
+  isDemo       Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -94,6 +97,8 @@ model Course {
   level         CourseLevel @default(BEGINNER)
   thumbnailUrl  String?
   isPublished   Boolean     @default(false)
+  // Seeded sample content shared by every visitor; read-only through the API.
+  isSample      Boolean     @default(false)
   instructorId  String
   instructor    User        @relation("InstructorCourses", fields: [instructorId], references: [id], onDelete: Cascade)
   createdAt     DateTime    @default(now())

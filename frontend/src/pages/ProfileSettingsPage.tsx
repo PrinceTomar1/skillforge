@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import toast from "react-hot-toast";
+import { Link } from "react-router-dom";
 import { AppLayout } from "../components/layout/AppLayout";
 import { useAuth } from "../context/AuthContext";
 import { api, getErrorMessage } from "../lib/api";
@@ -53,28 +54,40 @@ export default function ProfileSettingsPage() {
           <p className="mt-1 text-slate-500">Manage your account details.</p>
         </div>
 
+        {user.isDemo && (
+          <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            This is a shared demo account, so its profile and password can't be changed.{" "}
+            <Link to="/signup" className="font-medium underline hover:text-amber-900">
+              Sign up for your own account
+            </Link>{" "}
+            to try this.
+          </div>
+        )}
+
         <Card className="mb-6">
           <CardHeader className="flex items-center justify-between">
             <h2 className="font-semibold text-slate-900">Account</h2>
             <Badge tone="brand">{user.role}</Badge>
           </CardHeader>
           <CardBody>
-            <form onSubmit={handleProfileSubmit} className="space-y-4">
-              <div>
-                <Label htmlFor="email">Email</Label>
-                <Input id="email" value={user.email} disabled />
-              </div>
-              <div>
-                <Label htmlFor="name">Full name</Label>
-                <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="bio">Bio</Label>
-                <Textarea id="bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell us a bit about yourself..." />
-              </div>
-              <Button type="submit" isLoading={profileMutation.isPending}>
-                Save changes
-              </Button>
+            <form onSubmit={handleProfileSubmit}>
+              <fieldset disabled={user.isDemo} className="space-y-4">
+                <div>
+                  <Label htmlFor="email">Email</Label>
+                  <Input id="email" value={user.email} disabled />
+                </div>
+                <div>
+                  <Label htmlFor="name">Full name</Label>
+                  <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
+                </div>
+                <div>
+                  <Label htmlFor="bio">Bio</Label>
+                  <Textarea id="bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell us a bit about yourself..." />
+                </div>
+                <Button type="submit" isLoading={profileMutation.isPending}>
+                  Save changes
+                </Button>
+              </fieldset>
             </form>
           </CardBody>
         </Card>
@@ -84,18 +97,20 @@ export default function ProfileSettingsPage() {
             <h2 className="font-semibold text-slate-900">Change password</h2>
           </CardHeader>
           <CardBody>
-            <form onSubmit={handlePasswordSubmit} className="space-y-4">
-              <div>
-                <Label htmlFor="currentPassword">Current password</Label>
-                <Input id="currentPassword" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
-              </div>
-              <div>
-                <Label htmlFor="newPassword">New password</Label>
-                <Input id="newPassword" type="password" minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
-              </div>
-              <Button type="submit" variant="secondary" isLoading={passwordMutation.isPending}>
-                Update password
-              </Button>
+            <form onSubmit={handlePasswordSubmit}>
+              <fieldset disabled={user.isDemo} className="space-y-4">
+                <div>
+                  <Label htmlFor="currentPassword">Current password</Label>
+                  <Input id="currentPassword" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
+                </div>
+                <div>
+                  <Label htmlFor="newPassword">New password</Label>
+                  <Input id="newPassword" type="password" minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
+                </div>
+                <Button type="submit" variant="secondary" isLoading={passwordMutation.isPending}>
+                  Update password
+                </Button>
+              </fieldset>
             </form>
           </CardBody>
         </Card>

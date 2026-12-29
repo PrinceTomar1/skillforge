@@ -1,7 +1,7 @@
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../utils/errors";
 import { logActivity } from "./activityService";
-import { assertOwnsCourse } from "./courseService";
+import { assertCanModifyCourse, assertOwnsCourse } from "./courseService";
 import { assertEnrolled } from "./progressService";
 
 export async function getQuizForAttempt(user: { userId: string; role: "STUDENT" | "INSTRUCTOR" }, quizId: string) {
@@ -137,7 +137,7 @@ export async function createQuiz(instructorId: string, lessonId: string, data: {
   title: string; description?: string; timeLimitSeconds?: number | null; passingScore?: number;
 }) {
   const lesson = await prisma.lesson.findUniqueOrThrow({ where: { id: lessonId }, include: { module: true } });
-  await assertOwnsCourse(instructorId, lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, lesson.module.courseId);
   return prisma.quiz.create({ data: { ...data, lessonId } });
 }
 
@@ -145,20 +145,20 @@ export async function updateQuiz(instructorId: string, quizId: string, data: Par
   title: string; description: string; timeLimitSeconds: number | null; passingScore: number;
 }>) {
   const quiz = await prisma.quiz.findUniqueOrThrow({ where: { id: quizId }, include: { lesson: { include: { module: true } } } });
-  await assertOwnsCourse(instructorId, quiz.lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, quiz.lesson.module.courseId);
   return prisma.quiz.update({ where: { id: quizId }, data });
 }
 
 export async function deleteQuiz(instructorId: string, quizId: string) {
   const quiz = await prisma.quiz.findUniqueOrThrow({ where: { id: quizId }, include: { lesson: { include: { module: true } } } });
-  await assertOwnsCourse(instructorId, quiz.lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, quiz.lesson.module.courseId);
   await prisma.quiz.delete({ where: { id: quizId } });
 }
 
 export async function getQuizForEditing(instructorId: string, quizId: string) {
   const quiz = await prisma.quiz.findUniqueOrThrow({
     where: { id: quizId },
-    include: { questions: { orderBy: { order: "asc" } }, lesson: { include: { module: true } } },
+    include: { questions: { orderBy: { order: "asc" } }, lesson: { include: { module: { include: { course: { select: { isSample: true } } } } } } },
   });
   await assertOwnsCourse(instructorId, quiz.lesson.module.courseId);
   return quiz;
@@ -168,7 +168,7 @@ export async function addQuestion(instructorId: string, quizId: string, data: {
   prompt: string; options: string[]; correctOption: number; explanation?: string; topic?: string;
 }) {
   const quiz = await prisma.quiz.findUniqueOrThrow({ where: { id: quizId }, include: { lesson: { include: { module: true } } } });
-  await assertOwnsCourse(instructorId, quiz.lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, quiz.lesson.module.courseId);
   const maxOrder = await prisma.question.aggregate({ where: { quizId }, _max: { order: true } });
   return prisma.question.create({ data: { ...data, quizId, order: (maxOrder._max.order ?? -1) + 1 } });
 }
@@ -177,12 +177,12 @@ export async function updateQuestion(instructorId: string, questionId: string, d
   prompt: string; options: string[]; correctOption: number; explanation: string; topic: string;
 }>) {
   const question = await prisma.question.findUniqueOrThrow({ where: { id: questionId }, include: { quiz: { include: { lesson: { include: { module: true } } } } } });
-  await assertOwnsCourse(instructorId, question.quiz.lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, question.quiz.lesson.module.courseId);
   return prisma.question.update({ where: { id: questionId }, data });
 }
 
 export async function deleteQuestion(instructorId: string, questionId: string) {
   const question = await prisma.question.findUniqueOrThrow({ where: { id: questionId }, include: { quiz: { include: { lesson: { include: { module: true } } } } } });
-  await assertOwnsCourse(instructorId, question.quiz.lesson.module.courseId);
+  await assertCanModifyCourse(instructorId, question.quiz.lesson.module.courseId);
   await prisma.question.delete({ where: { id: questionId } });
 }

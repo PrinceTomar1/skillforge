@@ -37,6 +37,7 @@ async function main() {
       email: "instructor@skillforge.dev",
       passwordHash,
       role: "INSTRUCTOR",
+      isDemo: true,
       bio: "Senior software engineer turned educator. 10 years building web platforms before moving into teaching full-stack development and applied ML.",
     },
   });
@@ -47,6 +48,7 @@ async function main() {
       email: "david.kim@skillforge.dev",
       passwordHash: await bcrypt.hash("Instructor123!", 12),
       role: "INSTRUCTOR",
+      isDemo: true,
       bio: "ML/AI engineer and cloud architect. Focused on making generative AI and infrastructure concepts practical for working developers.",
     },
   });
@@ -57,6 +59,7 @@ async function main() {
       email: "student@skillforge.dev",
       passwordHash: studentPasswordHash,
       role: "STUDENT",
+      isDemo: true,
       bio: "Learning full-stack development and AI engineering.",
     },
   });
@@ -68,7 +71,7 @@ async function main() {
       { name: "Maria Gonzalez", email: "maria.gonzalez@example.com" },
     ].map((s) =>
       prisma.user.create({
-        data: { ...s, passwordHash: studentPasswordHash, role: "STUDENT" },
+        data: { ...s, passwordHash: studentPasswordHash, role: "STUDENT", isDemo: true },
       }),
     ),
   );
@@ -92,6 +95,7 @@ async function main() {
         level: courseSeed.level,
         thumbnailUrl: `https://picsum.photos/seed/${courseSeed.thumbnailSeed}/800/450`,
         isPublished: true,
+        isSample: true,
         instructorId: instructors[i].id,
       },
     });

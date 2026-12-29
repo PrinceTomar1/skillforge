@@ -35,6 +35,23 @@ describe("Markdown", () => {
     expect(container.textContent).not.toContain("---");
   });
 
+  it("renders inline code without visible backticks, keeping asterisks inside it literal", () => {
+    const { container } = render(<Markdown text={"JSX compiles to `React.createElement` and `a*b*c` stays as is."} />);
+    const codes = container.querySelectorAll("code");
+    expect(codes).toHaveLength(2);
+    expect(codes[0].textContent).toBe("React.createElement");
+    expect(codes[1].textContent).toBe("a*b*c");
+    expect(container.textContent).not.toContain("`");
+    expect(container.querySelector("em")).toBeNull();
+  });
+
+  it("renders a numbered list as an <ol>", () => {
+    const { container } = render(<Markdown text={"1. Install the package\n2. Import it\n3) Use it"} />);
+    expect(container.querySelector("ol")).not.toBeNull();
+    const items = container.querySelectorAll("li");
+    expect(Array.from(items).map((li) => li.textContent)).toEqual(["Install the package", "Import it", "Use it"]);
+  });
+
   it("renders plain paragraphs unchanged when there's no markdown", () => {
     const { container } = render(<Markdown text="Just a normal sentence." />);
     expect(container.textContent).toBe("Just a normal sentence.");

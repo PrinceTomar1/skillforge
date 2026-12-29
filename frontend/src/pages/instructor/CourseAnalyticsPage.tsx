@@ -48,7 +48,7 @@ export default function CourseAnalyticsPage() {
                   <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
                   <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
                   <Tooltip formatter={(v: number) => [`${v}%`, "Avg score"]} contentStyle={{ borderRadius: 8, border: "1px solid #e2e8f0", fontSize: 13 }} />
-                  <Bar dataKey="score" fill="#4f46e5" radius={[6, 6, 0, 0]} maxBarSize={44} />
+                  <Bar dataKey="score" fill="#ea580c" radius={[6, 6, 0, 0]} maxBarSize={44} />
                 </BarChart>
               </ResponsiveContainer>
             )}

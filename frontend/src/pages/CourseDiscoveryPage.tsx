@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Search, Users, Layers, Clock } from "lucide-react";
@@ -7,13 +7,15 @@ import { api } from "../lib/api";
 import { Badge, Card, EmptyState, ErrorState, Select, Skeleton } from "../components/ui";
 import type { CourseSummary } from "../types";
 
+// useEffect, not useMemo: only an effect's cleanup runs on the next
+// keystroke, which is what cancels the pending update. With useMemo every
+// keystroke fired its own search request.
 function useDebounced<T>(value: T, delay = 300): T {
   const [debounced, setDebounced] = useState(value);
-  useMemo(() => {
+  useEffect(() => {
     const t = setTimeout(() => setDebounced(value), delay);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }, [value, delay]);
   return debounced;
 }
 

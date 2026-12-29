@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { GraduationCap, LayoutDashboard, LogOut, Menu, Sparkles, User as UserIcon, X, BookOpen, BarChart3 } from "lucide-react";
+import { GraduationCap, LayoutDashboard, LogOut, Menu, Sparkles, TrendingUp, User as UserIcon, X, BookOpen, BarChart3 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import toast from "react-hot-toast";
 
@@ -22,6 +22,7 @@ export function Navbar() {
 
   const studentLinks = [
     { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { to: "/progress", label: "Progress", icon: TrendingUp },
     { to: "/courses", label: "Courses", icon: BookOpen },
     { to: "/ai-tutor", label: "AI Tutor", icon: Sparkles },
     { to: "/study-resources", label: "Study Resources", icon: BarChart3 },

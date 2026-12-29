@@ -139,7 +139,7 @@ export default function AITutorPage() {
           </h1>
           <p className="mt-1 text-slate-500">Ask anything — grounded in your course material when it's covered, straight-up tutoring when it's not.</p>
         </div>
-        <Select value={courseId} onChange={(e) => { setCourseId(e.target.value); setConversationId(null); setMessages([]); }} className="w-64">
+        <Select value={courseId} onChange={(e) => { setCourseId(e.target.value); setConversationId(null); setMessages([]); }} className="sm:w-64">
           {enrollments?.length === 0 && <option value="">Enroll in a course first</option>}
           {enrollments?.map((e) => (
             <option key={e.course.id} value={e.course.id}>
@@ -237,12 +237,12 @@ export default function AITutorPage() {
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleSend()}
+                onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && handleSend()}
                 disabled={isStreaming}
                 placeholder="Ask a question about this course..."
                 className="flex-1 rounded-lg border border-slate-300 px-4 py-2.5 text-sm focus-ring focus-visible:border-brand-500 disabled:bg-slate-50"
               />
-              <Button onClick={handleSend} isLoading={isStreaming} icon={<Send className="h-4 w-4" />}>
+              <Button onClick={handleSend} isLoading={isStreaming} disabled={!input.trim()} icon={<Send className="h-4 w-4" />}>
                 Send
               </Button>
             </div>

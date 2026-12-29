@@ -43,7 +43,7 @@ export default function ProgressDashboardPage() {
                     labelFormatter={(_, payload) => payload?.[0]?.payload?.title ?? ""}
                     contentStyle={{ borderRadius: 8, border: "1px solid #e2e8f0", fontSize: 13 }}
                   />
-                  <Bar dataKey="score" fill="#4f46e5" radius={[6, 6, 0, 0]} maxBarSize={40} />
+                  <Bar dataKey="score" fill="#ea580c" radius={[6, 6, 0, 0]} maxBarSize={40} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -106,9 +106,11 @@ export default function ProgressDashboardPage() {
             ) : (
               <ul className="divide-y divide-slate-100">
                 {data.recentQuizAttempts.map((a) => (
-                  <li key={a.id} className="flex items-center justify-between py-2.5 text-sm">
-                    <span className="text-slate-700">{a.quizTitle}</span>
-                    <Badge tone={a.passed ? "green" : "red"}>{a.score}%</Badge>
+                  <li key={a.id}>
+                    <Link to={`/quiz/attempts/${a.id}/result`} className="flex items-center justify-between py-2.5 text-sm hover:text-brand-600">
+                      <span className="text-slate-700">{a.quizTitle}</span>
+                      <Badge tone={a.passed ? "green" : "red"}>{a.score}%</Badge>
+                    </Link>
                   </li>
                 ))}
               </ul>

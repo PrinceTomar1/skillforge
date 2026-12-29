@@ -134,12 +134,14 @@ export default function StudentDashboardPage() {
               <Card>
                 <ul className="divide-y divide-slate-100">
                   {data.recentQuizAttempts.map((a) => (
-                    <li key={a.id} className="flex items-center justify-between px-5 py-3.5">
-                      <div>
-                        <p className="text-sm font-medium text-slate-900">{a.quizTitle}</p>
-                        <p className="text-xs text-slate-500">{a.lessonTitle}</p>
-                      </div>
-                      <Badge tone={a.passed ? "green" : "red"}>{a.score}%</Badge>
+                    <li key={a.id}>
+                      <Link to={`/quiz/attempts/${a.id}/result`} className="flex items-center justify-between px-5 py-3.5 hover:bg-slate-50">
+                        <div>
+                          <p className="text-sm font-medium text-slate-900">{a.quizTitle}</p>
+                          <p className="text-xs text-slate-500">{a.lessonTitle}</p>
+                        </div>
+                        <Badge tone={a.passed ? "green" : "red"}>{a.score}%</Badge>
+                      </Link>
                     </li>
                   ))}
                 </ul>

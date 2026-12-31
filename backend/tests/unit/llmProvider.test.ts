@@ -272,3 +272,26 @@ describe("Gemini model cooldown", () => {
     expect(calls).toHaveLength(2);
   });
 });
+
+describe("Gemini non-streaming retry after a broken response", () => {
+  type FakeStream = AsyncGenerator<{ text: string }>;
+  it("redoes a response that broke partway on the next model, since nothing was shown yet", async () => {
+    const provider = await freshProvider({ AI_PROVIDER: "gemini", GEMINI_API_KEY: "k", GEMINI_FALLBACK_MODELS: "backup-model" });
+    const calls: string[] = [];
+    async function* brokenThenFails(): FakeStream {
+      yield { text: '{"plan": [' };
+      throw new Error("Incomplete JSON segment at the end");
+    }
+    async function* complete(): FakeStream {
+      yield { text: '{"plan": []}' };
+    }
+    (provider as unknown as { client: { models: { generateContentStream: (req: { model: string }) => Promise<FakeStream> } } }).client.models.generateContentStream =
+      async (req) => {
+        calls.push(req.model);
+        return req.model === "backup-model" ? complete() : brokenThenFails();
+      };
+
+    expect(await provider.generate({ system: "", messages: [{ role: "user", content: "plan" }] })).toBe('{"plan": []}');
+    expect(calls).toHaveLength(2);
+  });
+});

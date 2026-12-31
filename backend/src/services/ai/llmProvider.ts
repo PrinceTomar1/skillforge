@@ -149,7 +149,10 @@ class GeminiProvider implements LLMProvider {
   // to every non-streaming caller (AI Tutor "ask", study resources, quiz
   // generation).
   async generate(params: GenerateParams): Promise<string> {
-    return withTimeout(this.generateStream(params, () => {}), 60000, "Gemini generate");
+    // Nothing reaches the user until the whole answer is back, so a response
+    // that breaks partway (seen live: "Incomplete JSON segment at the end")
+    // can simply be redone on the next model.
+    return withTimeout(this.tryModels(params, () => {}, true), 60000, "Gemini generate");
   }
 
   // Tries each model in turn. Gemini's flash models regularly answer
@@ -160,6 +163,12 @@ class GeminiProvider implements LLMProvider {
   // text: once part of an answer has reached the student it can't be
   // restarted on a different model.
   async generateStream(params: GenerateParams, onChunk: (text: string) => void): Promise<string> {
+    return this.tryModels(params, onChunk, false);
+  }
+
+  // `canRestart`: the caller only uses the final text, so a model that fails
+  // after producing some output may still be retried on the next one.
+  private async tryModels(params: GenerateParams, onChunk: (text: string) => void, canRestart: boolean): Promise<string> {
     const now = Date.now();
     const ready = this.models.filter((m) => (this.cooldownUntil.get(m) ?? 0) <= now);
     // If every model is cooling down, try them all rather than none.
@@ -180,8 +189,8 @@ class GeminiProvider implements LLMProvider {
       } catch (err) {
         lastError = err;
         if (!emitted && isModelUnavailable(err)) this.cooldownUntil.set(model, Date.now() + GEMINI_MODEL_COOLDOWN_MS);
-        if (emitted || isLast) throw err;
-        console.warn(`Gemini model ${model} failed before answering (${describeError(err)}); trying ${models[i + 1]}`);
+        if ((emitted && !canRestart) || isLast) throw err;
+        console.warn(`Gemini model ${model} failed ${emitted ? "partway through" : "before answering"} (${describeError(err)}); trying ${models[i + 1]}`);
       }
     }
     throw lastError;

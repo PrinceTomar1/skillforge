@@ -2,7 +2,7 @@
   "installCommand": "npm install",
   "buildCommand": "npm run build",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://skillforge-api-gzwa.onrender.com/api/:path*" },
+    { "source": "/api/:path*", "destination": "https://skillforge-backend-0d9z.onrender.com/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

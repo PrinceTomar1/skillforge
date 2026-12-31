@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: skillforge-api
+    name: skillforge-backend
     runtime: docker
     plan: free
     region: oregon

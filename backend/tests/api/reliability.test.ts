@@ -57,4 +57,27 @@ describe("Reliability", () => {
     expect(res.body.error).toMatch(/too large/);
   });
 
+  it("treats simultaneous enrolls (a double-click) as one enrollment, without errors", async () => {
+    const { course } = await setUpCourse();
+    const student = await registerAgent("STUDENT", "student@example.com");
+    const results = await Promise.all(Array.from({ length: 6 }, () => student.post("/api/enrollments").send({ courseId: course.id })));
+    expect(results.map((r) => r.status)).toEqual(Array(6).fill(201));
+    expect(await testPrisma.enrollment.count({ where: { courseId: course.id } })).toBe(1);
+    expect(await testPrisma.activityEvent.count({ where: { type: "ENROLLED", courseId: course.id } })).toBe(1);
+  });
+
+  it("logs a lesson completion once, however many simultaneous requests mark it", async () => {
+    const { course, lessons } = await setUpCourse();
+    const student = await registerAgent("STUDENT", "student@example.com");
+    await student.post("/api/enrollments").send({ courseId: course.id });
+    const results = await Promise.all(Array.from({ length: 6 }, () => student.post("/api/progress").send({ lessonId: lessons[0].id, completed: true })));
+    expect(results.map((r) => `${r.status} ${r.body.progress?.completed ?? JSON.stringify(r.body).slice(0, 80)}`)).toEqual(Array(6).fill("200 true"));
+    expect(await testPrisma.activityEvent.count({ where: { type: "LESSON_COMPLETED" } })).toBe(1);
+
+    // Marking it incomplete and complete again is a new completion.
+    await student.post("/api/progress").send({ lessonId: lessons[0].id, completed: false });
+    await student.post("/api/progress").send({ lessonId: lessons[0].id, completed: true });
+    expect(await testPrisma.activityEvent.count({ where: { type: "LESSON_COMPLETED" } })).toBe(2);
+  });
+
 });

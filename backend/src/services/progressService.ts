@@ -24,9 +24,17 @@ export async function enrollInCourse(userId: string, courseId: string) {
   const existing = await prisma.enrollment.findUnique({ where: { userId_courseId: { userId, courseId } } });
   if (existing) return existing;
 
-  const enrollment = await prisma.enrollment.create({ data: { userId, courseId } });
-  await logActivity(userId, "ENROLLED", courseId);
-  return enrollment;
+  try {
+    const enrollment = await prisma.enrollment.create({ data: { userId, courseId } });
+    await logActivity(userId, "ENROLLED", courseId);
+    return enrollment;
+  } catch (err) {
+    // A simultaneous request (a double-click on Enroll) created it first.
+    if (typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002") {
+      return prisma.enrollment.findUniqueOrThrow({ where: { userId_courseId: { userId, courseId } } });
+    }
+    throw err;
+  }
 }
 
 export async function markLessonProgress(params: {
@@ -46,31 +54,40 @@ export async function markLessonProgress(params: {
   });
   if (!enrollment) throw ApiError.forbidden("You must enroll in this course first.");
 
-  const wasCompleted = await prisma.lessonProgress.findUnique({
-    where: { userId_lessonId: { userId: params.userId, lessonId: params.lessonId } },
+  const key = { userId_lessonId: { userId: params.userId, lessonId: params.lessonId } };
+  // INSERT ... ON CONFLICT DO NOTHING: unlike upsert (read, then insert), two
+  // requests arriving together can't both try to create the row (that raced
+  // into a 409 for the slower one).
+  await prisma.lessonProgress.createMany({
+    data: [{ userId: params.userId, lessonId: params.lessonId, enrollmentId: enrollment.id, completed: false, lastPositionSeconds: params.lastPositionSeconds ?? 0 }],
+    skipDuplicates: true,
   });
+  if (params.lastPositionSeconds !== undefined) {
+    await prisma.lessonProgress.update({ where: key, data: { lastPositionSeconds: params.lastPositionSeconds } });
+  }
 
-  const progress = await prisma.lessonProgress.upsert({
-    where: { userId_lessonId: { userId: params.userId, lessonId: params.lessonId } },
-    create: {
-      userId: params.userId,
-      lessonId: params.lessonId,
-      enrollmentId: enrollment.id,
-      completed: params.completed ?? false,
-      completedAt: params.completed ? new Date() : null,
-      lastPositionSeconds: params.lastPositionSeconds ?? 0,
-    },
-    update: {
-      ...(params.completed !== undefined
-        ? { completed: params.completed, completedAt: params.completed ? new Date() : null }
-        : {}),
-      ...(params.lastPositionSeconds !== undefined ? { lastPositionSeconds: params.lastPositionSeconds } : {}),
-    },
-  });
+  // Flip `completed` with a conditional update, so that when several requests
+  // arrive at once (a double-click, a video ending as the button is pressed)
+  // only the one that actually changed it logs the completion. A read-then-write
+  // check let every concurrent request log it (6 events for 8 clicks).
+  let newlyCompleted = false;
+  if (params.completed === true) {
+    const { count } = await prisma.lessonProgress.updateMany({
+      where: { userId: params.userId, lessonId: params.lessonId, completed: false },
+      data: { completed: true, completedAt: new Date() },
+    });
+    newlyCompleted = count === 1;
+  } else if (params.completed === false) {
+    await prisma.lessonProgress.updateMany({
+      where: { userId: params.userId, lessonId: params.lessonId },
+      data: { completed: false, completedAt: null },
+    });
+  }
+  const progress = await prisma.lessonProgress.findUniqueOrThrow({ where: key });
 
   await prisma.enrollment.update({ where: { id: enrollment.id }, data: { lastAccessedAt: new Date() } });
 
-  if (params.completed && !wasCompleted?.completed) {
+  if (newlyCompleted) {
     await logActivity(params.userId, "LESSON_COMPLETED", lesson.module.courseId, { lessonId: lesson.id });
 
     const { percent } = await computeCourseProgress(params.userId, lesson.module.courseId);

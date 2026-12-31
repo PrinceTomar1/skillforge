@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ChevronLeft, ChevronRight, Circle, FileQuestion, Menu, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Circle, FileQuestion, Menu, Play, X } from "lucide-react";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import { AppLayout } from "../../components/layout/AppLayout";
@@ -20,6 +20,40 @@ interface LessonProgressRow {
 function youtubeId(url: string): string | null {
   const m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([\w-]{11})/);
   return m ? m[1] : null;
+}
+
+// The YouTube player loads about 2 MB of script as soon as its iframe is on the
+// page, before anyone presses play. Show the video's thumbnail with a play
+// button instead, and swap in the player (starting playback) on the click:
+// it still takes one click to watch, but the lesson page opens with ~0.6 MB.
+function YouTubePlayer({ videoId, title }: { videoId: string; title: string }) {
+  const [playing, setPlaying] = useState(false);
+  if (playing) {
+    return (
+      <iframe
+        src={`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1`}
+        title={title}
+        className="mb-6 aspect-video w-full rounded-xl bg-black"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        allowFullScreen
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => setPlaying(true)}
+      aria-label={`Play video: ${title}`}
+      className="group relative mb-6 block aspect-video w-full overflow-hidden rounded-xl bg-black focus-ring"
+    >
+      <img src={`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`} alt="" className="h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100" />
+      <span className="absolute inset-0 flex items-center justify-center">
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-red-600 text-white shadow-lg transition-transform group-hover:scale-105">
+          <Play className="ml-1 h-7 w-7 fill-current" />
+        </span>
+      </span>
+    </button>
+  );
 }
 
 export default function CoursePlayerPage() {
@@ -180,14 +214,7 @@ export default function CoursePlayerPage() {
             <div className="mx-auto max-w-3xl px-6 py-8">
               {lesson.videoUrl && (
                 youtubeId(lesson.videoUrl) ? (
-                  <iframe
-                    key={lesson.id}
-                    src={`https://www.youtube-nocookie.com/embed/${youtubeId(lesson.videoUrl)}`}
-                    title={lesson.title}
-                    className="mb-6 aspect-video w-full rounded-xl bg-black"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
+                  <YouTubePlayer key={lesson.id} videoId={youtubeId(lesson.videoUrl)!} title={lesson.title} />
                 ) : (
                   <video
                     key={lesson.id}

@@ -80,4 +80,38 @@ describe("Reliability", () => {
     expect(await testPrisma.activityEvent.count({ where: { type: "LESSON_COMPLETED" } })).toBe(2);
   });
 
+  it("student dashboard: progress, hours learned and the lesson to resume", async () => {
+    const { course, lessons } = await setUpCourse();
+    const student = await registerAgent("STUDENT", "student@example.com");
+    await student.post("/api/enrollments").send({ courseId: course.id });
+    await student.post("/api/progress").send({ lessonId: lessons[0].id, completed: true });
+    await student.post("/api/progress").send({ lessonId: lessons[2].id, completed: true });
+
+    const res = await student.get("/api/analytics/student");
+    expect(res.status).toBe(200);
+    expect(res.body.courses[0].progress).toEqual({ totalLessons: 3, completedLessons: 2, percent: 67 });
+    expect(res.body.stats).toMatchObject({ enrolledCourses: 1, completedCourses: 0, hoursLearned: 0.7 }); // 10 + 30 min
+    expect(res.body.continueLearning.course.id).toBe(course.id);
+    expect(res.body.recommendations[0]).toMatchObject({ type: "RESUME_LESSON", lessonId: lessons[1].id, label: 'Continue "Lesson 2"' });
+
+    await student.post("/api/progress").send({ lessonId: lessons[1].id, completed: true });
+    const done = (await student.get("/api/analytics/student")).body;
+    expect(done.stats.completedCourses).toBe(1);
+    expect(done.continueLearning).toBeNull();
+  });
+
+  it("course analytics: each student's progress in one pass", async () => {
+    const { instructor, course, lessons } = await setUpCourse();
+    const a = await registerAgent("STUDENT", "a@example.com");
+    const b = await registerAgent("STUDENT", "b@example.com");
+    await a.post("/api/enrollments").send({ courseId: course.id });
+    await b.post("/api/enrollments").send({ courseId: course.id });
+    await a.post("/api/progress").send({ lessonId: lessons[0].id, completed: true });
+
+    const res = await instructor.get(`/api/analytics/instructor/courses/${course.id}`);
+    expect(res.status).toBe(200);
+    const byEmail = Object.fromEntries(res.body.students.map((s: { email: string; progress: unknown }) => [s.email, s.progress]));
+    expect(byEmail["a@example.com"]).toEqual({ totalLessons: 3, completedLessons: 1, percent: 33 });
+    expect(byEmail["b@example.com"]).toEqual({ totalLessons: 3, completedLessons: 0, percent: 0 });
+  });
 });

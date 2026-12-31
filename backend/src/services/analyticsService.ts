@@ -1,7 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../utils/errors";
 import { computeStreak, recentActivity } from "./activityService";
-import { computeCourseProgress, findResumeLesson } from "./progressService";
 
 const WEAK_TOPIC_THRESHOLD = 70;
 
@@ -32,61 +31,76 @@ export async function getWeakTopics(userId: string) {
 }
 
 export async function getStudentDashboard(userId: string) {
-  const enrollments = await prisma.enrollment.findMany({
-    where: { userId },
-    include: {
-      course: {
-        include: { modules: { include: { lessons: true } }, instructor: { select: { name: true } } },
-      },
-    },
-    orderBy: { lastAccessedAt: "desc" },
-  });
-
-  const courses = await Promise.all(
-    enrollments.map(async (e) => {
-      const progress = await computeCourseProgress(userId, e.courseId);
-      return {
-        enrollmentId: e.id,
+  // These reads don't depend on each other, so they run concurrently. Course
+  // progress, hours learned and the resume lesson are then worked out from
+  // the loaded rows, instead of two count queries per enrolled course plus
+  // three more per in-progress course (32 queries for the demo student).
+  const [enrollments, completedRows, attempts, weakTopics, streak, activity] = await Promise.all([
+    prisma.enrollment.findMany({
+      where: { userId },
+      include: {
         course: {
-          id: e.course.id,
-          title: e.course.title,
-          slug: e.course.slug,
-          thumbnailUrl: e.course.thumbnailUrl,
-          instructorName: e.course.instructor.name,
+          include: {
+            modules: {
+              orderBy: { order: "asc" },
+              include: { lessons: { orderBy: { order: "asc" }, select: { id: true, title: true } } },
+            },
+            instructor: { select: { name: true } },
+          },
         },
-        progress,
-        completedAt: e.completedAt,
-        lastAccessedAt: e.lastAccessedAt,
-      };
+      },
+      orderBy: { lastAccessedAt: "desc" },
     }),
-  );
+    prisma.lessonProgress.findMany({
+      where: { userId, completed: true },
+      select: { lessonId: true, lesson: { select: { durationSeconds: true } } },
+    }),
+    prisma.quizAttempt.findMany({
+      where: { userId, submittedAt: { not: null } },
+      orderBy: { submittedAt: "desc" },
+      take: 10,
+      include: { quiz: { select: { title: true, lesson: { select: { title: true } } } } },
+    }),
+    getWeakTopics(userId),
+    computeStreak(userId),
+    recentActivity(userId, 8),
+  ]);
 
-  const attempts = await prisma.quizAttempt.findMany({
-    where: { userId, submittedAt: { not: null } },
-    orderBy: { submittedAt: "desc" },
-    take: 10,
-    include: { quiz: { select: { title: true, lesson: { select: { title: true } } } } },
+  const completed = new Set(completedRows.map((p) => p.lessonId));
+  const lessonsByCourse = new Map(enrollments.map((e) => [e.courseId, e.course.modules.flatMap((m) => m.lessons)]));
+
+  const courses = enrollments.map((e) => {
+    const lessons = lessonsByCourse.get(e.courseId) ?? [];
+    const totalLessons = lessons.length;
+    const completedLessons = lessons.filter((l) => completed.has(l.id)).length;
+    return {
+      enrollmentId: e.id,
+      course: {
+        id: e.course.id,
+        title: e.course.title,
+        slug: e.course.slug,
+        thumbnailUrl: e.course.thumbnailUrl,
+        instructorName: e.course.instructor.name,
+      },
+      progress: { totalLessons, completedLessons, percent: totalLessons === 0 ? 0 : Math.round((completedLessons / totalLessons) * 100) },
+      completedAt: e.completedAt,
+      lastAccessedAt: e.lastAccessedAt,
+    };
   });
 
   const avgScore =
     attempts.length === 0 ? null : Math.round(attempts.reduce((sum, a) => sum + a.score, 0) / attempts.length);
 
-  const weakTopics = await getWeakTopics(userId);
-  const streak = await computeStreak(userId);
-  const activity = await recentActivity(userId, 8);
-
-  const completedLessonSeconds = await prisma.lessonProgress.findMany({
-    where: { userId, completed: true },
-    include: { lesson: { select: { durationSeconds: true } } },
-  });
-  const hoursLearned =
-    Math.round((completedLessonSeconds.reduce((sum, p) => sum + p.lesson.durationSeconds, 0) / 3600) * 10) / 10;
+  const hoursLearned = Math.round((completedRows.reduce((sum, p) => sum + p.lesson.durationSeconds, 0) / 3600) * 10) / 10;
 
   const inProgress = courses.filter((c) => c.progress.percent < 100).sort((a, b) => (b.lastAccessedAt > a.lastAccessedAt ? 1 : -1));
 
   const recommendations: Array<{ type: "RESUME_LESSON" | "WEAK_TOPIC"; courseId: string; courseTitle: string; label: string; lessonId?: string }> = [];
   for (const c of inProgress.slice(0, 3)) {
-    const lesson = await findResumeLesson(userId, c.course.id);
+    // Same rule as findResumeLesson: the first lesson not yet completed, in
+    // module then lesson order, or the last lesson when all are done.
+    const lessons = lessonsByCourse.get(c.course.id) ?? [];
+    const lesson = lessons.find((l) => !completed.has(l.id)) ?? lessons.at(-1);
     if (lesson) {
       recommendations.push({
         type: "RESUME_LESSON",
@@ -187,19 +201,32 @@ export async function getCourseAnalytics(instructorId: string, courseId: string)
 
   const totalLessons = course.modules.reduce((sum, m) => sum + m.lessons.length, 0);
 
-  const students = await Promise.all(
-    course.enrollments.map(async (e) => {
-      const progress = await computeCourseProgress(e.userId, courseId);
-      return {
-        userId: e.user.id,
-        name: e.user.name,
-        email: e.user.email,
-        progress,
-        enrolledAt: e.enrolledAt,
-        completedAt: e.completedAt,
-      };
+  // One grouped count for every student's completed lessons (it used to be
+  // two count queries per enrolled student), read alongside the answers.
+  const [completedByUser, allAnswers] = await Promise.all([
+    prisma.lessonProgress.groupBy({
+      by: ["userId"],
+      where: { completed: true, lesson: { module: { courseId } } },
+      _count: { _all: true },
     }),
-  );
+    prisma.quizAnswer.findMany({
+      where: { question: { quiz: { lesson: { module: { courseId } } } } },
+      include: { question: { select: { topic: true } } },
+    }),
+  ]);
+  const completedCount = new Map(completedByUser.map((g) => [g.userId, g._count._all]));
+
+  const students = course.enrollments.map((e) => {
+    const completedLessons = completedCount.get(e.userId) ?? 0;
+    return {
+      userId: e.user.id,
+      name: e.user.name,
+      email: e.user.email,
+      progress: { totalLessons, completedLessons, percent: totalLessons === 0 ? 0 : Math.round((completedLessons / totalLessons) * 100) },
+      enrolledAt: e.enrolledAt,
+      completedAt: e.completedAt,
+    };
+  });
 
   const quizzes = course.modules.flatMap((m) =>
     m.lessons.flatMap((l) =>
@@ -221,10 +248,6 @@ export async function getCourseAnalytics(instructorId: string, courseId: string)
   );
 
   const topicAccuracy = new Map<string, { correct: number; total: number }>();
-  const allAnswers = await prisma.quizAnswer.findMany({
-    where: { question: { quiz: { lesson: { module: { courseId } } } } },
-    include: { question: { select: { topic: true } } },
-  });
   for (const a of allAnswers) {
     const topic = a.question.topic?.trim();
     if (!topic) continue;

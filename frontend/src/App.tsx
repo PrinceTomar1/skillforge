@@ -1,12 +1,15 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route } from "react-router-dom";
 import { ProtectedRoute } from "./components/layout/ProtectedRoute";
 import { PageSpinner } from "./components/ui";
+import { useAuth } from "./context/AuthContext";
+import type { Role } from "./types";
 
 // The landing page ships in the main bundle so a first visit paints without
-// waiting on another request. Every other page is its own chunk, fetched when
-// it is first visited: before this, every visitor downloaded all ~800 KB of
-// JavaScript, the 370 KB chart library included, to see the landing page.
+// waiting on another request. Every other page is its own chunk, fetched in the
+// background once the first page is up (see usePrefetchPages): before this,
+// every visitor downloaded all ~800 KB of JavaScript, the 370 KB chart library
+// included, before seeing anything.
 import LandingPage from "./pages/LandingPage";
 const pages = {
   login: () => import("./pages/LoginPage"),
@@ -75,7 +78,54 @@ const initialPage: Array<[RegExp, () => Promise<unknown>]> = [
 ];
 initialPage.find(([pattern]) => pattern.test(window.location.pathname))?.[1]();
 
+// Once the first page has settled, fetch the code for the other pages too, so
+// moving between pages never waits on a download (on a throttled network a
+// first visit to a page otherwise waited ~190 ms for its chunk). The small
+// pages are ~45 KB gzipped in all. The chart library (105 KB gzipped) comes
+// with the one chart page each role has, so it's fetched only for a signed-in
+// user of that role. Nothing is prefetched with Data Saver on.
+const chartPages: Record<Role, () => Promise<unknown>> = { STUDENT: pages.progress, INSTRUCTOR: pages.courseAnalytics };
+const smallPages = Object.values(pages).filter((load) => !Object.values(chartPages).includes(load));
+
+// Runs `task` once the window has loaded and no resource (script, API response,
+// image) has finished for 1.5 s, or after 15 s at most. The load event alone
+// is too early: it fires before the page fetches its data, and prefetching
+// then slowed the dashboard's first load from ~0.8 s to ~1.4 s on Slow 4G.
+function whenSettled(task: () => void) {
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  const start = () => {
+    let done = false;
+    let quiet = setTimeout(run, 1500);
+    const cap = setTimeout(run, 15000);
+    const observer = new PerformanceObserver(() => {
+      clearTimeout(quiet);
+      quiet = setTimeout(run, 1500);
+    });
+    observer.observe({ type: "resource" });
+    function run() {
+      if (done) return;
+      done = true;
+      observer.disconnect();
+      clearTimeout(quiet);
+      clearTimeout(cap);
+      task();
+    }
+  };
+  if (document.readyState === "complete") start();
+  else window.addEventListener("load", start, { once: true });
+}
+
+function usePrefetchPages(role: Role | undefined) {
+  // Importing a chunk that is already loaded costs nothing, so repeats are harmless.
+  useEffect(() => whenSettled(() => smallPages.forEach((load) => load())), []);
+  useEffect(() => {
+    if (role) whenSettled(chartPages[role]);
+  }, [role]);
+}
+
 export default function App() {
+  usePrefetchPages(useAuth().user?.role);
+
   // Navigations are transitions in react-router 7, so moving between pages keeps
   // the current page on screen while the next chunk loads; this fallback only
   // shows on the very first load of a lazily loaded page.

@@ -197,3 +197,78 @@ describe("Gemini model fallback", () => {
     expect(calls[1]).not.toBe(calls[0]);
   });
 });
+
+describe("Gemini model cooldown", () => {
+  type FakeRequest = { model: string };
+  type FakeStream = AsyncGenerator<{ text: string }>;
+  function mockStream(provider: unknown, impl: (req: FakeRequest) => Promise<FakeStream>) {
+    (provider as { client: { models: { generateContentStream: (req: FakeRequest) => Promise<FakeStream> } } }).client.models.generateContentStream =
+      impl;
+  }
+  async function* chunks(...texts: string[]): FakeStream {
+    for (const text of texts) yield { text };
+  }
+  const withStatus = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+  const ask = { system: "", messages: [{ role: "user" as const, content: "hi" }] };
+
+  async function setUp(primary: () => Promise<FakeStream>) {
+    const provider = await freshProvider({ AI_PROVIDER: "gemini", GEMINI_API_KEY: "k", GEMINI_FALLBACK_MODELS: "backup-model" });
+    const calls: string[] = [];
+    mockStream(provider, async (req) => {
+      calls.push(req.model);
+      return req.model === "backup-model" ? chunks("from backup") : primary();
+    });
+    return { provider, calls };
+  }
+
+  it("skips a model that was just unavailable, so the next request doesn't wait for it again", async () => {
+    const { provider, calls } = await setUp(() => Promise.reject(withStatus(503)));
+    await provider.generateStream(ask, () => {});
+    expect(calls).toHaveLength(2);
+
+    calls.length = 0;
+    expect(await provider.generateStream(ask, () => {})).toBe("from backup");
+    expect(calls).toEqual(["backup-model"]);
+  });
+
+  it("tries the configured model again once the cooldown has passed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { provider, calls } = await setUp(() => Promise.reject(withStatus(503)));
+      const { GEMINI_MODEL_COOLDOWN_MS } = await import("../../src/services/ai/llmProvider");
+      await provider.generateStream(ask, () => {});
+      const primaryModel = calls[0];
+
+      vi.setSystemTime(Date.now() + GEMINI_MODEL_COOLDOWN_MS + 1);
+      calls.length = 0;
+      await provider.generateStream(ask, () => {});
+      expect(calls[0]).toBe(primaryModel);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't put a model on cooldown for a bad request", async () => {
+    const { provider, calls } = await setUp(() => Promise.reject(withStatus(400)));
+    await provider.generateStream(ask, () => {});
+    const primaryModel = calls[0];
+
+    calls.length = 0;
+    await provider.generateStream(ask, () => {});
+    expect(calls[0]).toBe(primaryModel);
+  });
+
+  it("still tries every model when all of them are cooling down", async () => {
+    const provider = await freshProvider({ AI_PROVIDER: "gemini", GEMINI_API_KEY: "k", GEMINI_FALLBACK_MODELS: "backup-model" });
+    const calls: string[] = [];
+    mockStream(provider, async (req) => {
+      calls.push(req.model);
+      throw withStatus(503);
+    });
+    await expect(provider.generateStream(ask, () => {})).rejects.toMatchObject({ status: 503 });
+
+    calls.length = 0;
+    await expect(provider.generateStream(ask, () => {})).rejects.toMatchObject({ status: 503 });
+    expect(calls).toHaveLength(2);
+  });
+});

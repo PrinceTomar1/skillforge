@@ -8,6 +8,14 @@ import { api, getErrorMessage } from "../../lib/api";
 import { Button, Card, Select } from "../../components/ui";
 import type { TutorConversation, TutorMessage } from "../../types";
 
+// The server sends a keep-alive ping every 15s while it works on an answer,
+// so this much silence means the connection is gone. Seen once through the
+// Vercel /api proxy: one ping, then nothing, and the typing dots never went
+// away. Give up and offer a retry instead.
+const STREAM_IDLE_TIMEOUT_MS = 45_000;
+
+const TUTOR_UNREACHABLE = "Something went wrong reaching the AI Tutor. Please try again.";
+
 type StreamEvent =
   | { type: "chunk"; text: string }
   | { type: "done"; conversationId: string; sources: TutorMessage["sources"]; aiConfigured: boolean }
@@ -71,12 +79,24 @@ export default function AITutorPage() {
   }
 
   async function streamAsk(message: string, assistantId: string) {
+    const controller = new AbortController();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetIdleTimer = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(), STREAM_IDLE_TIMEOUT_MS);
+    };
+    // The server always ends with a "done" or "error" event; a stream that
+    // closes without one was cut off.
+    let finished = false;
+
     try {
+      resetIdleTimer();
       const res = await fetch(`${api.defaults.baseURL}/ai/tutor/ask/stream`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ courseId, message, conversationId: conversationId ?? undefined }),
+        signal: controller.signal,
       });
 
       if (!res.ok || !res.body) {
@@ -94,6 +114,7 @@ export default function AITutorPage() {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        resetIdleTimer();
         buffer += decoder.decode(value, { stream: true });
 
         const frames = buffer.split("\n\n");
@@ -107,18 +128,26 @@ export default function AITutorPage() {
           if (event.type === "chunk") {
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + event.text } : m)));
           } else if (event.type === "done") {
+            finished = true;
             setConversationId(event.conversationId);
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, sources: event.sources } : m)));
             queryClient.invalidateQueries({ queryKey: ["conversations", courseId] });
           } else if (event.type === "error") {
+            finished = true;
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: event.message } : m)));
           }
         }
       }
+      if (!finished) throw new Error("The connection to the AI Tutor was interrupted. Please try again.");
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : getErrorMessage(err));
-      setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: "Something went wrong reaching the AI Tutor. Please try again." } : m)));
+      const timedOut = err instanceof DOMException && err.name === "AbortError";
+      toast.error(timedOut ? "The AI Tutor stopped responding. Please try again." : err instanceof Error && err.message ? err.message : getErrorMessage(err));
+      // Keep any partial answer, but say it was cut off.
+      setMessages((prev) =>
+        prev.map((m) => (m.id === assistantId ? { ...m, content: m.content ? `${m.content}\n\n*(The answer was cut off. Please try again.)*` : TUTOR_UNREACHABLE } : m)),
+      );
     } finally {
+      clearTimeout(idleTimer);
       setIsStreaming(false);
       streamingMessageId.current = null;
     }

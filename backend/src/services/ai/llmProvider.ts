@@ -39,6 +39,12 @@ export const GEMINI_STREAM_IDLE_TIMEOUT_MS = 45000;
 // overloaded one holds the request ~40s before failing with a 503.
 export const GEMINI_FIRST_CHUNK_TIMEOUT_MS = 20000;
 
+// After a model is unavailable (overloaded, out of quota, retired, or
+// silent past its first-chunk budget), skip it for this long. Otherwise every
+// request pays that wait again while it stays down (seen live: the configured
+// flash model was overloaded for days, so every tutor answer took ~21s).
+export const GEMINI_MODEL_COOLDOWN_MS = 5 * 60 * 1000;
+
 export interface LLMProvider {
   readonly name: string;
   readonly isConfigured: boolean;
@@ -100,6 +106,8 @@ class GeminiProvider implements LLMProvider {
   // The configured model first, then the fallbacks tried when it is
   // overloaded, out of quota, or retired.
   private models: string[];
+  // Model -> time it may be tried again (see GEMINI_MODEL_COOLDOWN_MS).
+  private cooldownUntil = new Map<string, number>();
 
   constructor() {
     this.client = new GoogleGenAI({ apiKey: env.geminiApiKey });
@@ -152,20 +160,28 @@ class GeminiProvider implements LLMProvider {
   // text: once part of an answer has reached the student it can't be
   // restarted on a different model.
   async generateStream(params: GenerateParams, onChunk: (text: string) => void): Promise<string> {
+    const now = Date.now();
+    const ready = this.models.filter((m) => (this.cooldownUntil.get(m) ?? 0) <= now);
+    // If every model is cooling down, try them all rather than none.
+    const models = ready.length > 0 ? ready : this.models;
+
     let lastError: unknown;
-    for (let i = 0; i < this.models.length; i++) {
-      const model = this.models[i];
-      const isLast = i === this.models.length - 1;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      const isLast = i === models.length - 1;
       let emitted = false;
       try {
-        return await this.streamFromModel(model, params, isLast, (text) => {
+        const text = await this.streamFromModel(model, params, isLast, (chunk) => {
           emitted = true;
-          onChunk(text);
+          onChunk(chunk);
         });
+        this.cooldownUntil.delete(model);
+        return text;
       } catch (err) {
         lastError = err;
+        if (!emitted && isModelUnavailable(err)) this.cooldownUntil.set(model, Date.now() + GEMINI_MODEL_COOLDOWN_MS);
         if (emitted || isLast) throw err;
-        console.warn(`Gemini model ${model} failed before answering (${describeError(err)}); trying ${this.models[i + 1]}`);
+        console.warn(`Gemini model ${model} failed before answering (${describeError(err)}); trying ${models[i + 1]}`);
       }
     }
     throw lastError;
@@ -225,6 +241,15 @@ class GeminiProvider implements LLMProvider {
       clearTimeout(timer);
     }
   }
+}
+
+// Errors that say the model itself can't serve right now. A bad request
+// (400) or a bad key (401/403) would fail the same way on every model, so
+// those don't put a model on cooldown.
+function isModelUnavailable(err: unknown): boolean {
+  const status = typeof err === "object" && err !== null && "status" in err ? (err as { status?: unknown }).status : undefined;
+  if (typeof status !== "number") return true; // our own no-data timeout, or a network failure
+  return status === 404 || status === 408 || status === 429 || status >= 500;
 }
 
 function describeError(err: unknown): string {

@@ -15,9 +15,8 @@ export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   async function handleLogout() {
-    await logout();
+    await logout(() => navigate("/"));
     toast.success("Logged out successfully");
-    navigate("/");
   }
 
   const studentLinks = [

@@ -75,7 +75,11 @@ test("student can sign up, enroll, complete a lesson, take a quiz, and see it al
   await test.step("progress survives logout, login, and a reload", async () => {
     await page.getByRole("button", { name: /E2E/i }).click();
     await page.getByRole("button", { name: /Log out/i }).click();
-    await expect(page).toHaveURL(/\/$|\/login/, { timeout: 10000 });
+    // Logging out from a protected page lands on the landing page. Check that
+    // it stays there: a late route-guard redirect used to end on /login.
+    await expect(page).toHaveURL(/\/$/, { timeout: 10000 });
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(/\/$/);
 
     await page.goto("/login");
     await page.getByPlaceholder("you@example.com").fill(email);

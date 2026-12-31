@@ -39,6 +39,18 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return res.status(400).json({ error: err.message });
   }
 
+  // express.json() rejects malformed or oversized bodies with an http error
+  // carrying its own 4xx status: the client's mistake, not a server fault.
+  const status = typeof err === "object" && err !== null && "status" in err ? (err as { status?: unknown }).status : undefined;
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    const type = (err as { type?: string }).type;
+    const message =
+      type === "entity.parse.failed" ? "The request body is not valid JSON."
+      : type === "entity.too.large" ? "The request body is too large."
+      : "The request could not be processed.";
+    return res.status(status).json({ error: message });
+  }
+
   console.error("Unhandled error:", err);
   return res.status(500).json({
     error: "Something went wrong on our end. Please try again.",

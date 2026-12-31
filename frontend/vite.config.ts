@@ -22,8 +22,11 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
+        // recharts is deliberately not a manual chunk: that chunk also swallowed
+        // a small helper the app shares with it (clsx), so every page imported
+        // and preloaded all 380 KB of chart code. Left alone, Rollup keeps it
+        // with the two chart pages that use it.
         manualChunks: {
-          recharts: ["recharts"],
           vendor: ["react", "react-dom", "react-router-dom", "@tanstack/react-query"],
         },
       },

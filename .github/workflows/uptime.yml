@@ -1,0 +1,42 @@
+name: Uptime
+
+# Checks the live demo every 6 hours. GitHub emails whoever last edited the
+# schedule below when a scheduled run fails, so a broken deploy or a blocked
+# host gets noticed without anyone opening the site.
+#
+# Deliberately not more often: the API runs on Render's free tier, where every
+# free service on the workspace shares 750 instance hours a month. A check
+# every few minutes would keep the API awake around the clock (~744 hours)
+# and could use up the hours of the other services too. Every 6 hours wakes it
+# four times a day, about 30 hours a month.
+#
+# GitHub pauses scheduled workflows in a public repo after 60 days without
+# commits; re-enable it from the Actions tab if that happens.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SITE: https://skillforge-topaz-mu.vercel.app
+      API: https://skillforge-backend-0d9z.onrender.com
+    steps:
+      - name: API answers its health check (waking it if it is asleep)
+        run: curl --fail --silent --show-error --retry 4 --retry-delay 15 --retry-all-errors --max-time 90 "$API/api/health"
+
+      - name: Frontend serves the app
+        run: curl --fail --silent --show-error --max-time 30 "$SITE/" | grep -q '<div id="root">'
+
+      - name: Catalog loads through the Vercel proxy, from the database
+        run: |
+          courses=$(curl --fail --silent --show-error --max-time 60 "$SITE/api/courses" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["courses"]))')
+          echo "catalog: $courses courses"
+          test "$courses" -ge 1

@@ -44,5 +44,8 @@ coverage/
 # Uploaded documents (runtime data, not source)
 backend/uploads/
 
+# Database backups (they contain users' emails and password hashes)
+*.dump
+
 # Misc
 *.local

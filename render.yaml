@@ -4,6 +4,9 @@ services:
     runtime: docker
     plan: free
     region: oregon
+    # Render switches traffic to a new deploy only once this answers 200, so a
+    # build that fails to start never replaces the running one.
+    healthCheckPath: /api/health
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     dockerCommand: sh -c "npx prisma migrate deploy && node dist/server.js"

@@ -81,11 +81,15 @@ function renderInline(text: string): ReactNode[] {
         </code>
       );
     }
+    // Bold and italic text can hold inline code ("**`useState` (State):**" is
+    // a common LLM list label), so their inner text goes through this function
+    // too. It holds no asterisks (the pattern excludes them), so only code can
+    // match inside and this recursion stops after one level.
     if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={i}>{part.slice(2, -2)}</strong>;
+      return <strong key={i}>{renderInline(part.slice(2, -2))}</strong>;
     }
     if (part.startsWith("*") && part.endsWith("*")) {
-      return <em key={i}>{part.slice(1, -1)}</em>;
+      return <em key={i}>{renderInline(part.slice(1, -1))}</em>;
     }
     return <span key={i}>{part}</span>;
   });

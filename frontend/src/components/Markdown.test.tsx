@@ -45,6 +45,14 @@ describe("Markdown", () => {
     expect(container.querySelector("em")).toBeNull();
   });
 
+  it("renders inline code inside bold text as code, without visible backticks", () => {
+    const { container } = render(<Markdown text={"* **`useState` (Managing State):** holds data between renders."} />);
+    const strong = container.querySelector("strong");
+    expect(strong?.querySelector("code")?.textContent).toBe("useState");
+    expect(strong?.textContent).toBe("useState (Managing State):");
+    expect(container.textContent).not.toContain("`");
+  });
+
   it("renders a numbered list as an <ol>", () => {
     const { container } = render(<Markdown text={"1. Install the package\n2. Import it\n3) Use it"} />);
     expect(container.querySelector("ol")).not.toBeNull();

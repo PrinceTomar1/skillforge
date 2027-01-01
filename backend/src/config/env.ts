@@ -21,7 +21,7 @@ export const env = {
 
   aiProvider: (process.env.AI_PROVIDER ?? "none") as "anthropic" | "gemini" | "none",
   anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? "",
-  anthropicModel: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-20250929",
+  anthropicModel: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-6",
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
   geminiModel: process.env.GEMINI_MODEL ?? "gemini-3.6-flash",
   // Tried in order when GEMINI_MODEL is overloaded, out of quota, or retired.

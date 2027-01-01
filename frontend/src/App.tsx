@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect } from "react";
-import { Routes, Route } from "react-router-dom";
+import { Suspense, useEffect } from "react";
+import { Routes, Route, useLocation } from "react-router-dom";
 import { ProtectedRoute } from "./components/layout/ProtectedRoute";
+import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { PageSpinner } from "./components/ui";
 import { useAuth } from "./context/AuthContext";
+import { lazyPage } from "./lib/lazyPage";
 import type { Role } from "./types";
 
 // The landing page ships in the main bundle so a first visit paints without
@@ -32,26 +34,26 @@ const pages = {
   courseAnalytics: () => import("./pages/instructor/CourseAnalyticsPage"),
 };
 
-const LoginPage = lazy(pages.login);
-const SignupPage = lazy(pages.signup);
-const CourseDiscoveryPage = lazy(pages.discovery);
-const CourseDetailPage = lazy(pages.courseDetail);
-const NotFoundPage = lazy(pages.notFound);
-const ProfileSettingsPage = lazy(pages.profile);
+const LoginPage = lazyPage(pages.login);
+const SignupPage = lazyPage(pages.signup);
+const CourseDiscoveryPage = lazyPage(pages.discovery);
+const CourseDetailPage = lazyPage(pages.courseDetail);
+const NotFoundPage = lazyPage(pages.notFound);
+const ProfileSettingsPage = lazyPage(pages.profile);
 
-const StudentDashboardPage = lazy(pages.studentDashboard);
-const CoursePlayerPage = lazy(pages.coursePlayer);
-const QuizPage = lazy(pages.quiz);
-const QuizResultPage = lazy(pages.quizResult);
-const ProgressDashboardPage = lazy(pages.progress);
-const AITutorPage = lazy(pages.aiTutor);
-const StudyResourcesPage = lazy(pages.studyResources);
+const StudentDashboardPage = lazyPage(pages.studentDashboard);
+const CoursePlayerPage = lazyPage(pages.coursePlayer);
+const QuizPage = lazyPage(pages.quiz);
+const QuizResultPage = lazyPage(pages.quizResult);
+const ProgressDashboardPage = lazyPage(pages.progress);
+const AITutorPage = lazyPage(pages.aiTutor);
+const StudyResourcesPage = lazyPage(pages.studyResources);
 
-const InstructorDashboardPage = lazy(pages.instructorDashboard);
-const InstructorCoursesPage = lazy(pages.instructorCourses);
-const CourseEditorPage = lazy(pages.courseEditor);
-const QuizEditorPage = lazy(pages.quizEditor);
-const CourseAnalyticsPage = lazy(pages.courseAnalytics);
+const InstructorDashboardPage = lazyPage(pages.instructorDashboard);
+const InstructorCoursesPage = lazyPage(pages.instructorCourses);
+const CourseEditorPage = lazyPage(pages.courseEditor);
+const QuizEditorPage = lazyPage(pages.quizEditor);
+const CourseAnalyticsPage = lazyPage(pages.courseAnalytics);
 
 // Protected pages render only after the session check (/api/auth/me), so a
 // visitor landing on one would fetch its chunk one round trip later still.
@@ -76,7 +78,9 @@ const initialPage: Array<[RegExp, () => Promise<unknown>]> = [
   [/^\/instructor\/courses\/[^/]+\/analytics$/, pages.courseAnalytics],
   [/^\/instructor\/quizzes\//, pages.quizEditor],
 ];
-initialPage.find(([pattern]) => pattern.test(window.location.pathname))?.[1]();
+// A failed early fetch is dealt with when the page renders (see lazyPage).
+const ignoreFailure = () => {};
+initialPage.find(([pattern]) => pattern.test(window.location.pathname))?.[1]().catch(ignoreFailure);
 
 // Once the first page has settled, fetch the code for the other pages too, so
 // moving between pages never waits on a download (on a throttled network a
@@ -116,53 +120,57 @@ function whenSettled(task: () => void) {
 }
 
 function usePrefetchPages(role: Role | undefined) {
-  // Importing a chunk that is already loaded costs nothing, so repeats are harmless.
-  useEffect(() => whenSettled(() => smallPages.forEach((load) => load())), []);
+  // Importing a chunk that is already loaded costs nothing, so repeats are
+  // harmless. A failed prefetch is dealt with if that page is opened.
+  useEffect(() => whenSettled(() => smallPages.forEach((load) => load().catch(ignoreFailure))), []);
   useEffect(() => {
-    if (role) whenSettled(chartPages[role]);
+    if (role) whenSettled(() => chartPages[role]().catch(ignoreFailure));
   }, [role]);
 }
 
 export default function App() {
   usePrefetchPages(useAuth().user?.role);
+  const { pathname } = useLocation();
 
   // Navigations are transitions in react-router 7, so moving between pages keeps
   // the current page on screen while the next chunk loads; this fallback only
   // shows on the very first load of a lazily loaded page.
   return (
-    <Suspense fallback={<PageSpinner />}>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/signup" element={<SignupPage />} />
-        <Route path="/courses" element={<CourseDiscoveryPage />} />
-        <Route path="/courses/:slug" element={<CourseDetailPage />} />
+    <PageErrorBoundary resetKey={pathname}>
+      <Suspense fallback={<PageSpinner />}>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/signup" element={<SignupPage />} />
+          <Route path="/courses" element={<CourseDiscoveryPage />} />
+          <Route path="/courses/:slug" element={<CourseDetailPage />} />
 
-        <Route element={<ProtectedRoute />}>
-          <Route path="/profile" element={<ProfileSettingsPage />} />
-        </Route>
+          <Route element={<ProtectedRoute />}>
+            <Route path="/profile" element={<ProfileSettingsPage />} />
+          </Route>
 
-        <Route element={<ProtectedRoute allow={["STUDENT"]} />}>
-          <Route path="/dashboard" element={<StudentDashboardPage />} />
-          <Route path="/progress" element={<ProgressDashboardPage />} />
-          <Route path="/learn/:slug" element={<CoursePlayerPage />} />
-          <Route path="/learn/:slug/lesson/:lessonId" element={<CoursePlayerPage />} />
-          <Route path="/quiz/:quizId" element={<QuizPage />} />
-          <Route path="/quiz/attempts/:attemptId/result" element={<QuizResultPage />} />
-          <Route path="/ai-tutor" element={<AITutorPage />} />
-          <Route path="/study-resources" element={<StudyResourcesPage />} />
-        </Route>
+          <Route element={<ProtectedRoute allow={["STUDENT"]} />}>
+            <Route path="/dashboard" element={<StudentDashboardPage />} />
+            <Route path="/progress" element={<ProgressDashboardPage />} />
+            <Route path="/learn/:slug" element={<CoursePlayerPage />} />
+            <Route path="/learn/:slug/lesson/:lessonId" element={<CoursePlayerPage />} />
+            <Route path="/quiz/:quizId" element={<QuizPage />} />
+            <Route path="/quiz/attempts/:attemptId/result" element={<QuizResultPage />} />
+            <Route path="/ai-tutor" element={<AITutorPage />} />
+            <Route path="/study-resources" element={<StudyResourcesPage />} />
+          </Route>
 
-        <Route element={<ProtectedRoute allow={["INSTRUCTOR"]} />}>
-          <Route path="/instructor" element={<InstructorDashboardPage />} />
-          <Route path="/instructor/courses" element={<InstructorCoursesPage />} />
-          <Route path="/instructor/courses/:id/edit" element={<CourseEditorPage />} />
-          <Route path="/instructor/courses/:id/analytics" element={<CourseAnalyticsPage />} />
-          <Route path="/instructor/quizzes/:quizId/edit" element={<QuizEditorPage />} />
-        </Route>
+          <Route element={<ProtectedRoute allow={["INSTRUCTOR"]} />}>
+            <Route path="/instructor" element={<InstructorDashboardPage />} />
+            <Route path="/instructor/courses" element={<InstructorCoursesPage />} />
+            <Route path="/instructor/courses/:id/edit" element={<CourseEditorPage />} />
+            <Route path="/instructor/courses/:id/analytics" element={<CourseAnalyticsPage />} />
+            <Route path="/instructor/quizzes/:quizId/edit" element={<QuizEditorPage />} />
+          </Route>
 
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
-    </Suspense>
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
+    </PageErrorBoundary>
   );
 }

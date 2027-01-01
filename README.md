@@ -362,7 +362,7 @@ DATABASE_URL=...skillforge_test npx prisma migrate deploy
 npm test                       # 78 tests
 
 # frontend
-cd ../frontend && npm test     # 18 tests
+cd ../frontend && npm test     # 24 tests
 
 # end to end: needs the backend and frontend dev servers running
 npx playwright install chromium
